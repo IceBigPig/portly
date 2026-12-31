@@ -21,11 +21,8 @@ import 'package:portly/ui/waveform.dart';
 
 class _EchoTransport extends Transport {
   final _events = StreamController<TransportEvent>.broadcast();
-  final bool autoEcho;
   int sentCount = 0;
   bool closed = false;
-
-  _EchoTransport({this.autoEcho = true});
 
   @override
   Stream<TransportEvent> get events => _events.stream;
@@ -43,7 +40,7 @@ class _EchoTransport extends Transport {
   Future<void> send(List<int> bytes, {String? target}) async {
     if (closed) throw StateError('transport closed');
     sentCount++;
-    if (autoEcho && bytes.length >= 8 && bytes[1] == 3) {
+    if (bytes.length >= 8 && bytes[1] == 3) {
       // Reply with a valid Modbus RTU read-holding-registers response.
       final body = [bytes[0], 3, 2, 0x00, 0x2A];
       final crc = crc16(body);
