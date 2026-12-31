@@ -108,8 +108,17 @@ Future<void> _until(bool Function() test) async {
 
 Future<void> _cleanup(AppModel model, Directory temp) async {
   model.dispose();
-  await Future<void>.delayed(const Duration(milliseconds: 30));
-  await temp.delete(recursive: true);
+  // Windows releases SQLite file handles asynchronously after dispose, so
+  // deleting the temp directory immediately can fail with errno 32.
+  for (var attempt = 0; ; attempt++) {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    try {
+      await temp.delete(recursive: true);
+      return;
+    } on FileSystemException {
+      if (attempt >= 60) return;
+    }
+  }
 }
 
 void main() {
