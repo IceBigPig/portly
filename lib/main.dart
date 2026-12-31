@@ -18,8 +18,19 @@ Future<void> main() async {
   if (!kIsWeb) {
     controller = await WindowController.fromCurrentEngine();
     if (controller.arguments.isNotEmpty) {
-      final args = Map<String, dynamic>.from(jsonDecode(controller.arguments));
-      if (args['type'] == 'compare') {
+      Map<String, dynamic>? args;
+      try {
+        final decoded = jsonDecode(controller.arguments);
+        if (decoded is Map) {
+          args = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {
+        args = null;
+      }
+      if (args != null &&
+          args['type'] == 'compare' &&
+          args['host'] is String &&
+          (args['host'] as String).isNotEmpty) {
         await windowManager.ensureInitialized();
         await windowManager.waitUntilReadyToShow(
           const WindowOptions(

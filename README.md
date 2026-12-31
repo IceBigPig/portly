@@ -1,6 +1,6 @@
 # Portly · 串口调试助手
 
-Flutter / Dart 桌面应用，支持串口、TCP 客户端、TCP 服务端和 UDP。当前版本 **0.5.1**。
+Flutter / Dart 桌面应用，支持串口、TCP 客户端、TCP 服务端和 UDP。当前版本 **0.5.2**。
 
 macOS M 系列安装包要求 macOS 13+，使用 DMG 拖入 Applications 或解压 ZIP。Windows x64 / ARM64 提供按架构生成的安装器与便携 ZIP；构建及安装校验由对应原生 GitHub Actions runner 执行。Linux 工程保留，尚无本次发行包。
 
@@ -21,6 +21,13 @@ open build/macos/Build/Products/Release/Portly.app
 ```
 
 本机环境：Flutter 3.47.7 / Dart 3.13.5、Xcode 27.1、CocoaPods 1.17.0。脚本使用工程局部 `DEVELOPER_DIR`，不修改系统设置。原生依赖可通过 `brew install cocoapods automake libtool` 安装。
+
+## 0.5.2
+
+- 稳定性与内存泄漏治理：长循环/文件发送取消监听改为 O(1) 注销，避免长期运行内存增长；修复 TCP 服务端客户端高频断连订阅残留与串口配置原生句柄异常泄漏，串口在位检测移至后台 isolate；SQLite 与日志归档 worker 增加异常退出检测、待决清理及搜索状态释放；暂停恢复与离页时释放日志/波形快照缓存。
+- 多窗口 IPC 容错：主/子窗口快照与操作请求全面校验参数与类型，新增轮询与远程操作超时保护，缺失会话或畸形条目安全跳过且远程失败通过提示反馈，避免跨窗口数据异常引发崩溃。
+- 界面动效与交互优化：修复 HEX/文本转换未刷新输入、日志定位重复劫持滚动、紧凑/折叠状态溢出与动画对象泄漏；升级滑动分段指示器、悬停分隔条、状态涟漪与 RX/TX 指示灯，支持 `Ctrl/Cmd + 1/2/3` 快捷键、日志方向筛选芯片与悬停复制、波形零整页重建悬停读数及位视图点击翻转。
+- 性能提升：HEX、二进制与 Modbus CRC-16 查表加速，波形分桶与全局日志/样本淘汰减少临时分配。
 
 ## 0.5.1
 
@@ -109,4 +116,4 @@ dart analyze lib test
 
 ## 从源码分发
 
-安装包、便携包与 `Portly-0.5.1-source.zip` 应在同一个 Release 页面提供。源码包包含应用完整源码、资源、锁文件、平台工程、构建脚本及 LGPL 对应源码，支持修改后完整重建。CI 首先验证版本、各架构二进制与哈希，再运行 Windows 安装/启动/安全退出/卸载检查；main 推送与版本标签仅建立或更新草稿 Release，发布者检查附件后再公开。详见 [RELEASING.md](docs/RELEASING.md)。
+安装包、便携包与 `Portly-0.5.2-source.zip` 应在同一个 Release 页面提供。源码包包含应用完整源码、资源、锁文件、平台工程、构建脚本及 LGPL 对应源码，支持修改后完整重建。CI 首先验证版本、各架构二进制与哈希，再运行 Windows 安装/启动/安全退出/卸载检查；main 推送与版本标签仅建立或更新草稿 Release，发布者检查附件后再公开。详见 [RELEASING.md](docs/RELEASING.md)。

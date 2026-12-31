@@ -114,12 +114,14 @@ class Session extends ChangeNotifier {
       loop = false;
   int periodMs = 1000;
   Timer? _notification;
-  Completer<void> _stopSignal = Completer<void>();
+  _CancelToken _stopSignal = _CancelToken();
   bool _disposed = false;
   Future<void> _queue = Future.value();
   int _queued = 0;
   void Function(TransportEvent)? _responseReceiver;
   final _framers = <String, RtuFramer>{};
+  @visibleForTesting
+  int get activeCancelListeners => _stopSignal.listenerCount;
   Session({
     String? id,
     required this.config,
@@ -177,12 +179,15 @@ class Session extends ChangeNotifier {
         : [null];
   }
 
-  void changed() => notifyListeners();
+  void changed() {
+    if (!_disposed) notifyListeners();
+  }
+
   void scheduleNotify() {
     if (_disposed) return;
     _notification ??= Timer(const Duration(milliseconds: 40), () {
       _notification = null;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     });
   }
 
@@ -337,6 +342,7 @@ class Session extends ChangeNotifier {
     final token = ++_generation;
     stop(reason: reason.isEmpty ? '连接中断' : reason);
     _waveWatch?.cancel();
+    _waveWatch = null;
     final old = transport;
     transport = null;
     final sub = _subscription;
@@ -411,6 +417,7 @@ class Session extends ChangeNotifier {
     stop();
     busy = false;
     _waveWatch?.cancel();
+    _waveWatch = null;
     final old = transport;
     transport = null;
     final sub = _subscription;
@@ -585,7 +592,7 @@ class Session extends ChangeNotifier {
     final targets = freezeTargets();
     if (targets.length != 1) throw StateError('文件发送请选择单个目标');
     final generation = _generation, token = ++_taskGeneration;
-    _stopSignal = Completer<void>();
+    _stopSignal = _CancelToken();
     final signal = _stopSignal;
     final iterator = StreamIterator<List<int>>(input);
     running = fileSending = true;
@@ -685,6 +692,7 @@ class Session extends ChangeNotifier {
         'submittedBytes': submittedFile,
       });
       if (identical(_historyRun, historyRun)) _historyRun = null;
+      signal.cancel();
       await iterator.cancel();
       if (token == _taskGeneration) {
         running = fileSending = false;
@@ -756,7 +764,7 @@ class Session extends ChangeNotifier {
     final generation = _generation, token = ++_taskGeneration;
     final transportSnapshot = transport!;
     final resolveTimeout = Duration(milliseconds: config.timeoutMs);
-    _stopSignal = Completer<void>();
+    _stopSignal = _CancelToken();
     final signal = _stopSignal;
     running = true;
     error = '';
@@ -1026,7 +1034,7 @@ class Session extends ChangeNotifier {
         'cycle': cycle,
       });
       if (identical(_historyRun, historyRun)) _historyRun = null;
-      if (!signal.isCompleted) signal.complete();
+      signal.cancel();
       if (token == _taskGeneration && !_disposed) {
         running = false;
         notifyListeners();
@@ -1036,9 +1044,13 @@ class Session extends ChangeNotifier {
 
   Future<T> _cancellable<T>(
     Future<T> work,
-    Completer<void> signal,
+    _CancelToken signal,
     Duration? timeout,
   ) async {
+    if (signal.isCancelled) {
+      unawaited(work.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+      throw StateError('任务已停止');
+    }
     final result = Completer<T>();
     Timer? timer;
     if (timeout != null) {
@@ -1048,6 +1060,11 @@ class Session extends ChangeNotifier {
         }
       });
     }
+    void onCancel() {
+      if (!result.isCompleted) result.completeError(StateError('任务已停止'));
+    }
+
+    signal.addListener(onCancel);
     work.then(
       (value) {
         if (!result.isCompleted) result.complete(value);
@@ -1056,13 +1073,11 @@ class Session extends ChangeNotifier {
         if (!result.isCompleted) result.completeError(e, stack);
       },
     );
-    signal.future.then((_) {
-      if (!result.isCompleted) result.completeError(StateError('任务已停止'));
-    });
     try {
       return await result.future;
     } finally {
       timer?.cancel();
+      signal.removeListener(onCancel);
     }
   }
 
@@ -1099,7 +1114,7 @@ class Session extends ChangeNotifier {
         'error': run.cancelError,
       });
     }
-    if (!_stopSignal.isCompleted) _stopSignal.complete();
+    _stopSignal.cancel();
     final pendingWrites = transport;
     if (pendingWrites is PendingWriteCancellation) {
       (pendingWrites as PendingWriteCancellation).cancelPendingWrites();
@@ -1108,14 +1123,14 @@ class Session extends ChangeNotifier {
     _responseReceiver = null;
     running = fileSending = false;
     task = '已停止';
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   void clearLogs() {
     logs.clear();
     rawBytes = 0;
     dropped = 0;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   Map<String, dynamic> toJson() => {
@@ -1136,17 +1151,52 @@ class Session extends ChangeNotifier {
     }
     _disposed = true;
     _waveWatch?.cancel();
+    _waveWatch = null;
     _wantReconnect = false;
     _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     ++_generation;
     ++_taskGeneration;
-    if (!_stopSignal.isCompleted) _stopSignal.complete();
+    _stopSignal.cancel();
     _notification?.cancel();
+    _notification = null;
     _subscription?.cancel();
+    _subscription = null;
     transport?.close();
     recorder.stop();
     _responseReceiver = null;
     super.dispose();
+  }
+}
+
+class _CancelToken {
+  bool _cancelled = false;
+  final Set<void Function()> _listeners = {};
+
+  bool get isCancelled => _cancelled;
+  int get listenerCount => _listeners.length;
+
+  void addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
+  }
+
+  void removeListener(void Function() listener) {
+    _listeners.remove(listener);
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    if (_listeners.isEmpty) return;
+    final snapshot = _listeners.toList(growable: false);
+    _listeners.clear();
+    for (final listener in snapshot) {
+      listener();
+    }
   }
 }
 

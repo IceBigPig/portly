@@ -51,10 +51,36 @@ class _SendPanelState extends State<SendPanel> {
       invalid.clear();
       pendingEdits.clear();
       _editorKeys.clear();
+    } else {
+      _pruneCommandCaches();
     }
   }
 
   final _editorKeys = <String, GlobalKey<_InlineEditState>>{};
+
+  void _removeCommandCaches(String id) {
+    invalid.remove('$id-name');
+    invalid.remove('$id-body');
+    pendingEdits.remove('$id-name');
+    pendingEdits.remove('$id-body');
+    _editorKeys.remove('$id-name');
+    _editorKeys.remove('$id-body');
+  }
+
+  void _pruneCommandCaches() {
+    if (_editorKeys.isEmpty && pendingEdits.isEmpty && invalid.isEmpty) return;
+    final liveIds = {for (final c in m.commands) c.id};
+    bool isStale(String key) {
+      final cut = key.lastIndexOf('-');
+      if (cut <= 0) return true;
+      return !liveIds.contains(key.substring(0, cut));
+    }
+
+    _editorKeys.removeWhere((k, _) => isStale(k));
+    pendingEdits.removeWhere((k, _) => isStale(k));
+    invalid.removeWhere(isStale);
+  }
+
   GlobalKey<_InlineEditState> _editorKey(String id) =>
       _editorKeys.putIfAbsent(id, () => GlobalKey<_InlineEditState>());
   bool _invalidCommand(String id) =>
@@ -233,51 +259,88 @@ class _SendPanelState extends State<SendPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => Panel(
-    padding: EdgeInsets.zero,
-    child: Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 7),
-          child: Row(
-            children: [
-              Segment(
-                labels: ['单条发送', '扩展命令 · ${m.commands.length}'],
-                value: s.commandsMode ? 1 : 0,
-                onChanged: (v) {
-                  s.commandsMode = v == 1;
-                  s.changed();
-                  m.saveSoon();
-                },
+  Widget build(BuildContext context) {
+    final instant = MediaQuery.disableAnimationsOf(context);
+    return Panel(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          SizedBox(
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                children: [
+                  Segment(
+                    labels: ['单条发送', '扩展命令 · ${m.commands.length}'],
+                    value: s.commandsMode ? 1 : 0,
+                    onChanged: (v) {
+                      s.commandsMode = v == 1;
+                      s.changed();
+                      m.saveSoon();
+                    },
+                  ),
+                  const Spacer(),
+                  if (m.storageError.isNotEmpty)
+                    Tooltip(
+                      message: '配置保存失败',
+                      child: Icon(
+                        Icons.error_outline,
+                        size: 14,
+                        color: dangerColor(context),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  if (s.commandsMode)
+                    iconAction(
+                      Icons.history_rounded,
+                      '发送与执行历史',
+                      () => showSendHistory(context, m, s),
+                    ),
+                  IconButton(
+                    tooltip: '收起 / 展开发送面板',
+                    onPressed: widget.toggleCollapsed,
+                    icon: AnimatedRotation(
+                      turns: widget.collapsed ? .5 : 0,
+                      duration: instant
+                          ? Duration.zero
+                          : const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      child: const Icon(Icons.keyboard_arrow_down_rounded),
+                    ),
+                  ),
+                ],
               ),
-              const Spacer(),
-              if (m.storageError.isNotEmpty)
-                const Tooltip(
-                  message: '配置保存失败',
-                  child: Icon(Icons.error_outline, size: 14, color: Colors.red),
-                ),
-              const SizedBox(width: 8),
-              if (s.commandsMode)
-                iconAction(
-                  Icons.history_rounded,
-                  '发送与执行历史',
-                  () => showSendHistory(context, m, s),
-                ),
-              iconAction(
-                widget.collapsed
-                    ? Icons.keyboard_arrow_up_rounded
-                    : Icons.keyboard_arrow_down_rounded,
-                '收起 / 展开发送面板',
-                widget.toggleCollapsed,
-              ),
-            ],
+            ),
           ),
-        ),
-        if (!widget.collapsed)
-          Expanded(child: s.commandsMode ? _commands() : _single()),
-      ],
-    ),
-  );
+          if (!widget.collapsed)
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, bounds) => ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.topCenter,
+                    minHeight: bounds.maxHeight,
+                    maxHeight: bounds.maxHeight < 180 ? 180 : bounds.maxHeight,
+                    child: AnimatedSwitcher(
+                      duration: instant
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      child: KeyedSubtree(
+                        key: ValueKey(s.commandsMode ? 'commands' : 'single'),
+                        child: s.commandsMode ? _commands() : _single(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _single() {
     String? previewError;
     List<int> bytes = [];
@@ -362,17 +425,20 @@ class _SendPanelState extends State<SendPanel> {
                   labels: const ['HEX', '文本'],
                   value: s.draft.text ? 1 : 0,
                   onChanged: (v) {
+                    if ((v == 1) == s.draft.text) return;
                     try {
-                      if (s.draft.body.isNotEmpty) {
-                        final raw = s.draft.text
-                            ? encodeText(s.draft.body, s.draft.encoding)
-                            : parseHex(s.draft.body);
-                        s.draft.body = v == 1
-                            ? decodeText(raw, s.draft.encoding)
+                      final next = s.draft.copy();
+                      if (next.body.isNotEmpty) {
+                        final raw = next.text
+                            ? encodeText(next.body, next.encoding)
+                            : parseHex(next.body);
+                        next.body = v == 1
+                            ? decodeText(raw, next.encoding)
                             : hex(raw);
                       }
-                      s.draft.text = v == 1;
-                      if (s.draft.text) s.draft.crc = false;
+                      next.text = v == 1;
+                      if (next.text) next.crc = false;
+                      s.draft = next;
                       setState(() {});
                       m.saveSoon();
                     } catch (e) {
@@ -414,6 +480,7 @@ class _SendPanelState extends State<SendPanel> {
                 const SizedBox(width: 12),
                 check('循环', s.loop, (v) => setState(() => s.loop = v)),
                 if (s.loop) ...[
+                  const SizedBox(width: 6),
                   SizedBox(
                     width: 70,
                     child: TextFormField(
@@ -456,7 +523,7 @@ class _SendPanelState extends State<SendPanel> {
                   overflow: TextOverflow.ellipsis,
                   style: mono.copyWith(
                     fontSize: 10,
-                    color: previewError == null ? muted : Colors.red,
+                    color: previewError == null ? muted : dangerColor(context),
                   ),
                 ),
               ),
@@ -476,12 +543,15 @@ class _SendPanelState extends State<SendPanel> {
                 ),
                 const SizedBox(width: 8),
               ],
-              FilledButton.icon(
-                onPressed: s.canSend && bytes.isNotEmpty && !s.running
-                    ? () => send(s.draft)
-                    : null,
-                icon: const Icon(Icons.send_rounded, size: 15),
-                label: const Text('发送'),
+              Tooltip(
+                message: '发送（Ctrl / ⌘ + Enter）',
+                child: FilledButton.icon(
+                  onPressed: s.canSend && bytes.isNotEmpty && !s.running
+                      ? () => send(s.draft)
+                      : null,
+                  icon: const Icon(Icons.send_rounded, size: 15),
+                  label: const Text('发送'),
+                ),
               ),
             ],
           ),
@@ -640,241 +710,252 @@ class _SendPanelState extends State<SendPanel> {
                     style: TextStyle(fontSize: 12, color: muted),
                   ),
                 )
-              : AbsorbPointer(
-                  absorbing: m.libraryImporting,
-                  child: EdgeScroll(
-                    builder: (context, controller) => ListView.builder(
-                      controller: controller,
-                      itemExtent: 41,
-                      itemCount: rows.length,
-                      itemBuilder: (context, i) {
-                        final c = rows[i];
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          color: s.selectedCommands.contains(c.id)
-                              ? blue.withValues(alpha: .045)
-                              : null,
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 33,
-                                child: Checkbox(
-                                  value: s.selectedCommands.contains(c.id),
-                                  onChanged: (v) => setState(() {
-                                    if (v == true) {
-                                      s.selectedCommands.add(c.id);
-                                    } else {
-                                      s.selectedCommands.remove(c.id);
-                                    }
-                                  }),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 150,
-                                child: InlineEdit(
-                                  key: _editorKey('${c.id}-name'),
-                                  value: pendingEdits['${c.id}-name'] ?? c.name,
-                                  readOnly: m.libraryImporting,
-                                  onDirty: (v) => setState(() {
-                                    pendingEdits['${c.id}-name'] = v;
-                                    if (v.trim().isEmpty || v.length > 80) {
-                                      invalid.add('${c.id}-name');
-                                    } else {
-                                      invalid.remove('${c.id}-name');
-                                    }
-                                  }),
-                                  onCommit: (v) {
-                                    if (m.libraryImporting) return false;
-                                    if (v.trim().isEmpty || v.length > 80) {
-                                      return false;
-                                    }
-                                    if (c.name != v) {
-                                      c.name = v;
-                                      c.revision++;
-                                      m.changed();
-                                    }
-                                    invalid.remove('${c.id}-name');
-                                    pendingEdits.remove('${c.id}-name');
-                                    return true;
-                                  },
-                                ),
-                              ),
-                              Expanded(
-                                child: InlineEdit(
-                                  key: _editorKey('${c.id}-body'),
-                                  value:
-                                      pendingEdits['${c.id}-body'] ??
-                                      c.draft.body,
-                                  monospace: true,
-                                  readOnly: m.libraryImporting,
-                                  onDirty: (v) => setState(() {
-                                    pendingEdits['${c.id}-body'] = v;
-                                    final json = c.toJson();
-                                    json[c.draft.text
-                                            ? 'bodyText'
-                                            : 'bodyHex'] =
-                                        v;
-                                    try {
-                                      SavedCommand.fromJson(json).validate();
-                                      invalid.remove('${c.id}-body');
-                                    } catch (_) {
-                                      invalid.add('${c.id}-body');
-                                    }
-                                  }),
-                                  onCommit: (v) {
-                                    if (m.libraryImporting) return false;
-                                    final json = c.toJson();
-                                    json[c.draft.text
-                                            ? 'bodyText'
-                                            : 'bodyHex'] =
-                                        v;
-                                    SavedCommand next;
-                                    try {
-                                      next = SavedCommand.fromJson(json)
-                                        ..validate();
-                                    } catch (_) {
-                                      return false;
-                                    }
-                                    if (c.draft.body != v) {
-                                      c.draft = next.draft;
-                                      c.revision++;
-                                      m.changed();
-                                    }
-                                    invalid.remove('${c.id}-body');
-                                    pendingEdits.remove('${c.id}-body');
-                                    return true;
-                                  },
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              SizedBox(
-                                width: 130,
-                                child: Text(
-                                  [
-                                    c.parameters.isEmpty
-                                        ? ''
-                                        : '${c.parameters.length} 参数',
-                                    c.responseRule == null
-                                        ? (c.draft.crc
-                                              ? '自动 Modbus CRC'
-                                              : c.draft.text
-                                              ? '文本 · ${c.draft.encoding}'
-                                              : 'HEX · 原样')
-                                        : '响应匹配',
-                                  ].where((v) => v.isNotEmpty).join(' · '),
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: c.draft.crc ? blue : muted,
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 34,
-                                child: iconAction(
-                                  Icons.play_arrow_rounded,
-                                  '发送此命令',
-                                  s.canSend &&
-                                          !s.running &&
-                                          !_invalidCommand(c.id)
-                                      ? () => _executeCommands([c])
-                                      : null,
-                                ),
-                              ),
-                              SizedBox(
-                                width: 34,
-                                child: PopupMenuButton<String>(
-                                  tooltip: '命令操作',
-                                  icon: const Icon(
-                                    Icons.more_horiz_rounded,
-                                    size: 17,
-                                    color: muted,
-                                  ),
-                                  onSelected: (v) async {
-                                    if (v == 'edit') {
-                                      await editCommand(context, m, command: c);
-                                      if (mounted &&
-                                          m.commands.any(
-                                            (next) =>
-                                                next.id == c.id &&
-                                                !identical(next, c),
-                                          )) {
-                                        setState(() {
-                                          invalid.remove('${c.id}-name');
-                                          invalid.remove('${c.id}-body');
-                                          _editorKeys.remove('${c.id}-name');
-                                          _editorKeys.remove('${c.id}-body');
-                                        });
+              : RepaintBoundary(
+                  child: AbsorbPointer(
+                    absorbing: m.libraryImporting,
+                    child: EdgeScroll(
+                      builder: (context, controller) => ListView.builder(
+                        controller: controller,
+                        itemExtent: 41,
+                        itemCount: rows.length,
+                        itemBuilder: (context, i) {
+                          final c = rows[i];
+                          final activeAccent = accent(context);
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            color: s.selectedCommands.contains(c.id)
+                                ? activeAccent.withValues(alpha: .06)
+                                : null,
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 33,
+                                  child: Checkbox(
+                                    value: s.selectedCommands.contains(c.id),
+                                    onChanged: (v) => setState(() {
+                                      if (v == true) {
+                                        s.selectedCommands.add(c.id);
+                                      } else {
+                                        s.selectedCommands.remove(c.id);
                                       }
-                                    }
-                                    if (v == 'load') {
-                                      final draft = await _resolveCommand(
-                                        c,
-                                        '载入',
-                                      );
-                                      if (draft == null || !mounted) return;
-                                      s.draft = draft;
-                                      s.commandsMode = false;
-                                      s.changed();
-                                      m.saveSoon();
-                                    }
-                                    if (v == 'copy') {
-                                      final draft = await _resolveCommand(
-                                        c,
-                                        '复制',
-                                      );
-                                      if (draft == null) return;
-                                      Clipboard.setData(
-                                        ClipboardData(text: hex(draft.build())),
-                                      );
-                                    }
-                                    if (v == 'up') {
-                                      final index = m.commands.indexOf(c);
-                                      if (index > 0) {
-                                        m.commands.removeAt(index);
-                                        m.commands.insert(index - 1, c);
+                                    }),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 150,
+                                  child: InlineEdit(
+                                    key: _editorKey('${c.id}-name'),
+                                    value:
+                                        pendingEdits['${c.id}-name'] ?? c.name,
+                                    readOnly: m.libraryImporting,
+                                    onDirty: (v) => setState(() {
+                                      pendingEdits['${c.id}-name'] = v;
+                                      if (v.trim().isEmpty || v.length > 80) {
+                                        invalid.add('${c.id}-name');
+                                      } else {
+                                        invalid.remove('${c.id}-name');
+                                      }
+                                    }),
+                                    onCommit: (v) {
+                                      if (m.libraryImporting) return false;
+                                      if (v.trim().isEmpty || v.length > 80) {
+                                        return false;
+                                      }
+                                      if (c.name != v) {
+                                        c.name = v;
+                                        c.revision++;
                                         m.changed();
                                       }
-                                    }
-                                    if (v == 'delete' &&
-                                        context.mounted &&
-                                        await confirm(
-                                          context,
-                                          '删除命令？',
-                                          '删除「${c.name}」。已经提交的任务不会被撤回。',
-                                        )) {
-                                      m.commands.remove(c);
-                                      s.selectedCommands.remove(c.id);
-                                      m.changed();
-                                    }
-                                  },
-                                  itemBuilder: (_) => [
-                                    const PopupMenuItem(
-                                      value: 'edit',
-                                      child: Text('编辑 / 移动分组'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'load',
-                                      child: Text('载入单条发送'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'copy',
-                                      child: Text('复制最终 HEX'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'up',
-                                      child: Text('上移'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'delete',
-                                      child: Text('删除'),
-                                    ),
-                                  ],
+                                      invalid.remove('${c.id}-name');
+                                      pendingEdits.remove('${c.id}-name');
+                                      return true;
+                                    },
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                                Expanded(
+                                  child: InlineEdit(
+                                    key: _editorKey('${c.id}-body'),
+                                    value:
+                                        pendingEdits['${c.id}-body'] ??
+                                        c.draft.body,
+                                    monospace: true,
+                                    readOnly: m.libraryImporting,
+                                    onDirty: (v) => setState(() {
+                                      pendingEdits['${c.id}-body'] = v;
+                                      final json = c.toJson();
+                                      json[c.draft.text
+                                              ? 'bodyText'
+                                              : 'bodyHex'] =
+                                          v;
+                                      try {
+                                        SavedCommand.fromJson(json).validate();
+                                        invalid.remove('${c.id}-body');
+                                      } catch (_) {
+                                        invalid.add('${c.id}-body');
+                                      }
+                                    }),
+                                    onCommit: (v) {
+                                      if (m.libraryImporting) return false;
+                                      final json = c.toJson();
+                                      json[c.draft.text
+                                              ? 'bodyText'
+                                              : 'bodyHex'] =
+                                          v;
+                                      SavedCommand next;
+                                      try {
+                                        next = SavedCommand.fromJson(json)
+                                          ..validate();
+                                      } catch (_) {
+                                        return false;
+                                      }
+                                      if (c.draft.body != v) {
+                                        c.draft = next.draft;
+                                        c.revision++;
+                                        m.changed();
+                                      }
+                                      invalid.remove('${c.id}-body');
+                                      pendingEdits.remove('${c.id}-body');
+                                      return true;
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                SizedBox(
+                                  width: 130,
+                                  child: Text(
+                                    [
+                                      c.parameters.isEmpty
+                                          ? ''
+                                          : '${c.parameters.length} 参数',
+                                      c.responseRule == null
+                                          ? (c.draft.crc
+                                                ? '自动 Modbus CRC'
+                                                : c.draft.text
+                                                ? '文本 · ${c.draft.encoding}'
+                                                : 'HEX · 原样')
+                                          : '响应匹配',
+                                    ].where((v) => v.isNotEmpty).join(' · '),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: c.draft.crc ? activeAccent : muted,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 34,
+                                  child: iconAction(
+                                    Icons.play_arrow_rounded,
+                                    '发送此命令',
+                                    s.canSend &&
+                                            !s.running &&
+                                            !_invalidCommand(c.id)
+                                        ? () => _executeCommands([c])
+                                        : null,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 34,
+                                  child: PopupMenuButton<String>(
+                                    tooltip: '命令操作',
+                                    icon: const Icon(
+                                      Icons.more_horiz_rounded,
+                                      size: 17,
+                                      color: muted,
+                                    ),
+                                    onSelected: (v) async {
+                                      if (v == 'edit') {
+                                        await editCommand(
+                                          context,
+                                          m,
+                                          command: c,
+                                        );
+                                        if (mounted &&
+                                            m.commands.any(
+                                              (next) =>
+                                                  next.id == c.id &&
+                                                  !identical(next, c),
+                                            )) {
+                                          setState(() {
+                                            invalid.remove('${c.id}-name');
+                                            invalid.remove('${c.id}-body');
+                                            _editorKeys.remove('${c.id}-name');
+                                            _editorKeys.remove('${c.id}-body');
+                                          });
+                                        }
+                                      }
+                                      if (v == 'load') {
+                                        final draft = await _resolveCommand(
+                                          c,
+                                          '载入',
+                                        );
+                                        if (draft == null || !mounted) return;
+                                        s.draft = draft;
+                                        s.commandsMode = false;
+                                        s.changed();
+                                        m.saveSoon();
+                                      }
+                                      if (v == 'copy') {
+                                        final draft = await _resolveCommand(
+                                          c,
+                                          '复制',
+                                        );
+                                        if (draft == null) return;
+                                        Clipboard.setData(
+                                          ClipboardData(
+                                            text: hex(draft.build()),
+                                          ),
+                                        );
+                                      }
+                                      if (v == 'up') {
+                                        final index = m.commands.indexOf(c);
+                                        if (index > 0) {
+                                          m.commands.removeAt(index);
+                                          m.commands.insert(index - 1, c);
+                                          m.changed();
+                                        }
+                                      }
+                                      if (v == 'delete' &&
+                                          context.mounted &&
+                                          await confirm(
+                                            context,
+                                            '删除命令？',
+                                            '删除「${c.name}」。已经提交的任务不会被撤回。',
+                                          )) {
+                                        m.commands.remove(c);
+                                        s.selectedCommands.remove(c.id);
+                                        _removeCommandCaches(c.id);
+                                        m.changed();
+                                      }
+                                    },
+                                    itemBuilder: (_) => [
+                                      const PopupMenuItem(
+                                        value: 'edit',
+                                        child: Text('编辑 / 移动分组'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'load',
+                                        child: Text('载入单条发送'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'copy',
+                                        child: Text('复制最终 HEX'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'up',
+                                        child: Text('上移'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text('删除'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),

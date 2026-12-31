@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/models.dart';
 import '../core/library_import.dart';
+import '../core/wave.dart';
 import '../platform/storage.dart';
 import '../platform/transport.dart';
 import 'session.dart';
@@ -220,30 +221,44 @@ class AppModel extends ChangeNotifier {
   }
 
   void _pruneLogs() {
-    var samples = sessions
-        .expand((s) => s.waveform.channels)
-        .fold(0, (n, c) => n + c.samples.length);
+    var samples = 0;
+    for (final s in sessions) {
+      for (final c in s.waveform.channels) {
+        samples += c.samples.length;
+      }
+    }
     while (samples > 250000) {
-      final channels =
-          sessions
-              .expand((s) => s.waveform.channels)
-              .where((c) => c.samples.isNotEmpty)
-              .toList()
-            ..sort(
-              (a, b) => a.samples.first.time.compareTo(b.samples.first.time),
-            );
-      if (channels.isEmpty) break;
-      channels.first.samples.removeFirst();
-      channels.first.dropped++;
+      WaveChannel? oldest;
+      for (final s in sessions) {
+        for (final c in s.waveform.channels) {
+          if (c.samples.isEmpty) continue;
+          if (oldest == null ||
+              c.samples.first.time.isBefore(oldest.samples.first.time)) {
+            oldest = c;
+          }
+        }
+      }
+      if (oldest == null) break;
+      oldest.samples.removeFirst();
+      oldest.dropped++;
       samples--;
     }
-    var count = sessions.fold(0, (sum, s) => sum + s.logs.length);
-    var bytes = sessions.fold(0, (sum, s) => sum + s.rawBytes);
+    var count = 0;
+    var bytes = 0;
+    for (final s in sessions) {
+      count += s.logs.length;
+      bytes += s.rawBytes;
+    }
     while (count > 100000 || bytes > 64 * 1024 * 1024) {
-      final available = sessions.where((s) => s.logs.isNotEmpty).toList()
-        ..sort((a, b) => a.logs.first.time.compareTo(b.logs.first.time));
-      if (available.isEmpty) break;
-      final victim = available.first;
+      Session? victim;
+      for (final s in sessions) {
+        if (s.logs.isEmpty) continue;
+        if (victim == null ||
+            s.logs.first.time.isBefore(victim.logs.first.time)) {
+          victim = s;
+        }
+      }
+      if (victim == null) break;
       final removed = victim.logs.removeFirst();
       bytes -= removed.bytes.length;
       victim.rawBytes -= removed.bytes.length;

@@ -8,10 +8,29 @@ import '../state/app_model.dart';
 import '../state/session.dart';
 import 'theme.dart';
 
+final List<String> _binTable = List<String>.generate(
+  256,
+  (i) => i.toRadixString(2).padLeft(8, '0'),
+  growable: false,
+);
+
 String byteCharacters(Iterable<int> bytes) =>
     String.fromCharCodes(bytes.map((b) => b >= 32 && b <= 126 ? b : 0xB7));
-String binaryBytes(Iterable<int> bytes) =>
-    bytes.map((b) => b.toRadixString(2).padLeft(8, '0')).join(' ');
+
+String binaryBytes(Iterable<int> bytes) {
+  final buffer = StringBuffer();
+  var first = true;
+  for (final b in bytes) {
+    if (!first) buffer.writeCharCode(0x20);
+    first = false;
+    if (b >= 0 && b < 256) {
+      buffer.write(_binTable[b]);
+    } else {
+      buffer.write(b.toRadixString(2).padLeft(8, '0'));
+    }
+  }
+  return buffer.toString();
+}
 
 Future<void> showPacketDetails(
   BuildContext context,
@@ -162,7 +181,7 @@ class _ByteInspectorState extends State<ByteInspector> {
                           height: 26,
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? blue.withValues(alpha: .18)
+                                ? accent(context).withValues(alpha: .18)
                                 : null,
                             borderRadius: BorderRadius.circular(4),
                           ),
@@ -171,7 +190,7 @@ class _ByteInspectorState extends State<ByteInspector> {
                             style: mono.copyWith(
                               fontSize: 11,
                               color: isSelected
-                                  ? blue
+                                  ? accent(context)
                                   : b == 0
                                   ? muted
                                   : null,

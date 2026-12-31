@@ -65,104 +65,264 @@ Future<void> closeComparisonWindows(
   }
 }
 
+@visibleForTesting
+Future<dynamic> handleCompareHostCall(
+  AppModel model,
+  String method,
+  dynamic rawArgs,
+) async {
+  if (method == 'snapshot') {
+    if (rawArgs is! Map) {
+      throw const FormatException('无效的窗口快照参数');
+    }
+    final args = Map<String, dynamic>.from(rawArgs);
+    final rawIds = args['ids'];
+    final ids = rawIds is List
+        ? rawIds.whereType<String>().take(2).toSet()
+        : <String>{};
+    final rawAfter = args['after'];
+    final after = rawAfter is Map
+        ? Map<String, dynamic>.from(rawAfter)
+        : <String, dynamic>{};
+    final views = <Map<String, dynamic>>[];
+    for (final s in model.sessions.where((s) => ids.contains(s.id))) {
+      final rawSince = after[s.id];
+      final since = rawSince is int && rawSince >= 0 ? rawSince : 0;
+      final reset =
+          since > s.sequence ||
+          (s.logs.isNotEmpty && since < s.logs.first.sequence - 1);
+      final candidates = s.logs
+          .where((e) => e.sequence > (reset ? 0 : since))
+          .toList();
+      final records = <Map<String, dynamic>>[];
+      var byteBudget = 512 * 1024;
+      // Initial views start at the latest bounded page. Subsequent polls resume
+      // from the last delivered sequence, never opening another transport.
+      final page = since == 0 || reset
+          ? candidates.skip(
+              (candidates.length - 500).clamp(0, candidates.length),
+            )
+          : candidates.take(1000);
+      for (final e in page) {
+        if (byteBudget < e.bytes.length && records.isNotEmpty) break;
+        byteBudget -= e.bytes.length;
+        records.add({
+          'id': e.id,
+          'sequence': e.sequence,
+          'time': e.time.toIso8601String(),
+          'direction': e.direction,
+          'endpoint': e.endpoint,
+          'message': e.message,
+          'bytes': e.bytes,
+        });
+      }
+      views.add({
+        'id': s.id,
+        'config': s.config.toJson(),
+        'draft': s.draft.toJson(),
+        'connected': s.connected,
+        'canSend': s.canSend,
+        'state': s.state,
+        'sequence': s.sequence,
+        'empty': s.logs.isEmpty,
+        'running': s.running,
+        'task': s.task,
+        'rx': s.rx,
+        'tx': s.tx,
+        'reset': reset,
+        'logs': records,
+      });
+    }
+    return {
+      'dark': model.dark,
+      'manifest': [
+        for (final s in model.sessions)
+          {'id': s.id, 'config': s.config.toJson(), 'draft': s.draft.toJson()},
+      ],
+      'views': views,
+    };
+  }
+  if (method == 'action') {
+    if (model.closing || model.shutdownComplete) throw StateError('主窗口正在关闭');
+    if (rawArgs is! Map) {
+      throw const FormatException('无效的窗口操作参数');
+    }
+    final args = Map<String, dynamic>.from(rawArgs);
+    final sessionId = args['id'];
+    if (sessionId is! String || sessionId.isEmpty) {
+      throw const FormatException('缺少会话标识');
+    }
+    final s = model.sessions.where((s) => s.id == sessionId).firstOrNull;
+    if (s == null) throw StateError('会话已关闭');
+    switch (args['action']) {
+      case 'connect':
+        if (s.parametersLocked) {
+          await s.disconnect();
+        } else {
+          await s.connect();
+        }
+      case 'stop':
+        s.stop();
+      case 'send':
+        final rawData = args['data'];
+        if (rawData is! Map) throw const FormatException('无效的发送草稿数据');
+        final draft = Draft.fromJson(Map<String, dynamic>.from(rawData));
+        await s.send(draft, remember: true);
+      default:
+        throw UnsupportedError('未知窗口操作');
+    }
+    return true;
+  }
+  throw UnsupportedError(method);
+}
+
+@visibleForTesting
+String applyCompareSnapshot(
+  AppModel model,
+  Map<String, int> after,
+  dynamic raw, {
+  String lastFingerprint = '',
+}) {
+  if (raw is! Map) {
+    throw const FormatException('窗口快照格式无效');
+  }
+  final data = Map<String, dynamic>.from(raw);
+  final rawViews = data['views'];
+  final rawManifest = data['manifest'];
+  if (rawViews is! List || rawManifest is! List) {
+    throw const FormatException('窗口快照缺少必需字段');
+  }
+  final views = <Map<String, dynamic>>[
+    for (final v in rawViews)
+      if (v is Map) Map<String, dynamic>.from(v),
+  ];
+  final manifest = <Map<String, dynamic>>[
+    for (final v in rawManifest)
+      if (v is Map && v['id'] is String) Map<String, dynamic>.from(v),
+  ];
+  final fingerprint = jsonEncode({
+    'dark': data['dark'],
+    'manifest': manifest,
+    'views': [
+      for (final view in views) {...view}..remove('logs'),
+    ],
+  });
+  if (lastFingerprint == fingerprint &&
+      views.every((v) {
+        final logs = v['logs'];
+        return logs is! List || logs.isEmpty;
+      })) {
+    return fingerprint;
+  }
+
+  final ids = manifest.map((v) => v['id'] as String).toSet();
+  for (final s in model.sessions.where((s) => !ids.contains(s.id)).toList()) {
+    model.sessions.remove(s);
+    s.dispose();
+    after.remove(s.id);
+  }
+  for (final value in manifest) {
+    final id = value['id'] as String;
+    final rawConfig = value['config'];
+    if (rawConfig is! Map) continue;
+    final existing = model.sessions.where((s) => s.id == id).firstOrNull;
+    try {
+      if (existing == null) {
+        final normalized = Map<String, dynamic>.of(value);
+        if (normalized['draft'] is! Map) {
+          normalized['draft'] = Draft().toJson();
+        }
+        model.sessions.add(
+          Session.fromJson(normalized)
+            ..mirroredConnected = false
+            ..mirroredCanSend = false,
+        );
+      } else {
+        existing.config = ConnectionConfig.fromJson(
+          Map<String, dynamic>.from(rawConfig),
+        );
+      }
+    } catch (_) {
+      // Skip malformed manifest entry instead of crashing the compare window.
+    }
+  }
+  for (final view in views) {
+    final viewId = view['id'];
+    if (viewId is! String) continue;
+    final s = model.sessions.where((item) => item.id == viewId).firstOrNull;
+    if (s == null) continue;
+    s.mirroredConnected = view['connected'] == true;
+    s.mirroredCanSend = view['canSend'] == true;
+    s.state = view['state']?.toString() ?? s.state;
+    s.running = view['running'] == true;
+    s.task = view['task']?.toString() ?? '';
+    s.rx = (view['rx'] as num?)?.toInt() ?? s.rx;
+    s.tx = (view['tx'] as num?)?.toInt() ?? s.tx;
+    if (view['reset'] == true || view['empty'] == true) {
+      s.logs.clear();
+      s.rawBytes = 0;
+    }
+    final rawLogs = view['logs'];
+    if (rawLogs is List) {
+      for (final rawEntry in rawLogs) {
+        if (rawEntry is! Map) continue;
+        final e = Map<String, dynamic>.from(rawEntry);
+        final rawBytes = e['bytes'];
+        final bytes = rawBytes is List
+            ? rawBytes.whereType<num>().map((n) => n.toInt() & 0xff).toList()
+            : const <int>[];
+        final direction = e['direction']?.toString() ?? 'SYS';
+        final timeRaw = e['time']?.toString() ?? '';
+        final parsedTime = DateTime.tryParse(timeRaw) ?? DateTime.now();
+        final seq = (e['sequence'] as num?)?.toInt() ?? (s.sequence + 1);
+        final entry = LogEntry(
+          direction,
+          bytes,
+          id: e['id'] is String && (e['id'] as String).isNotEmpty
+              ? e['id'] as String
+              : null,
+          time: parsedTime,
+          endpoint: e['endpoint']?.toString() ?? '',
+          message: e['message']?.toString() ?? '',
+        )..sequence = seq;
+        s.logs.add(entry);
+        s.rawBytes += entry.bytes.length;
+        s.sequence = seq;
+        after[s.id] = seq;
+      }
+    }
+    while (s.logs.length > 4000 || s.rawBytes > 4 * 1024 * 1024) {
+      s.rawBytes -= s.logs.removeFirst().bytes.length;
+      s.dropped++;
+    }
+    s.changed();
+  }
+  if (data['dark'] is bool) {
+    model.dark = data['dark'] as bool;
+  }
+  model.ready = true;
+  model.storageError = '';
+  if (model.sessions.isNotEmpty) {
+    if (!ids.contains(model.currentId)) {
+      model.currentId = model.sessions.first.id;
+    }
+    if (!ids.contains(model.secondarySessionId)) {
+      model.secondarySessionId = model.sessions.last.id;
+    }
+  }
+  model.refresh();
+  return fingerprint;
+}
+
 Future<void> installCompareHost(
   AppModel model,
   WindowController controller,
 ) async {
   final opening = <Future<void>>{};
   var closeEpoch = 0;
-  await controller.setWindowMethodHandler((call) async {
-    if (call.method == 'snapshot') {
-      final args = Map<String, dynamic>.from(call.arguments as Map);
-      final ids = (args['ids'] as List).cast<String>().take(2).toSet();
-      final after = Map<String, dynamic>.from(args['after'] as Map);
-      final views = <Map<String, dynamic>>[];
-      for (final s in model.sessions.where((s) => ids.contains(s.id))) {
-        final since = after[s.id] as int? ?? 0;
-        final reset =
-            since > s.sequence ||
-            (s.logs.isNotEmpty && since < s.logs.first.sequence - 1);
-        final candidates = s.logs
-            .where((e) => e.sequence > (reset ? 0 : since))
-            .toList();
-        final records = <Map<String, dynamic>>[];
-        var byteBudget = 512 * 1024;
-        // Initial views start at the latest bounded page. Subsequent polls resume
-        // from the last delivered sequence, never opening another transport.
-        final page = since == 0 || reset
-            ? candidates.skip(
-                (candidates.length - 500).clamp(0, candidates.length),
-              )
-            : candidates.take(1000);
-        for (final e in page) {
-          if (byteBudget < e.bytes.length && records.isNotEmpty) break;
-          byteBudget -= e.bytes.length;
-          records.add({
-            'id': e.id,
-            'sequence': e.sequence,
-            'time': e.time.toIso8601String(),
-            'direction': e.direction,
-            'endpoint': e.endpoint,
-            'message': e.message,
-            'bytes': e.bytes,
-          });
-        }
-        views.add({
-          'id': s.id,
-          'config': s.config.toJson(),
-          'draft': s.draft.toJson(),
-          'connected': s.connected,
-          'canSend': s.canSend,
-          'state': s.state,
-          'sequence': s.sequence,
-          'empty': s.logs.isEmpty,
-          'running': s.running,
-          'task': s.task,
-          'rx': s.rx,
-          'tx': s.tx,
-          'reset': reset,
-          'logs': records,
-        });
-      }
-      return {
-        'dark': model.dark,
-        'manifest': [
-          for (final s in model.sessions)
-            {
-              'id': s.id,
-              'config': s.config.toJson(),
-              'draft': s.draft.toJson(),
-            },
-        ],
-        'views': views,
-      };
-    }
-    if (call.method == 'action') {
-      if (model.closing || model.shutdownComplete) throw StateError('主窗口正在关闭');
-      final args = Map<String, dynamic>.from(call.arguments as Map);
-      final s = model.sessions.where((s) => s.id == args['id']).firstOrNull;
-      if (s == null) throw StateError('会话已关闭');
-      switch (args['action']) {
-        case 'connect':
-          if (s.parametersLocked) {
-            await s.disconnect();
-          } else {
-            await s.connect();
-          }
-        case 'stop':
-          s.stop();
-        case 'send':
-          final draft = Draft.fromJson(
-            Map<String, dynamic>.from(args['data'] as Map),
-          );
-          await s.send(draft, remember: true);
-        default:
-          throw UnsupportedError('未知窗口操作');
-      }
-      return true;
-    }
-    throw UnsupportedError(call.method);
-  });
+  await controller.setWindowMethodHandler(
+    (call) => handleCompareHostCall(model, call.method, call.arguments),
+  );
   model.openCompareWindow = () {
     Future<void> create() async {
       if (model.closing || model.shutdownComplete) throw StateError('主窗口正在关闭');
@@ -236,142 +396,71 @@ class CompareWindow extends StatefulWidget {
 
 class _CompareWindowState extends State<CompareWindow> {
   final model = AppModel()..externalView = true;
-  late final host = WindowController.fromWindowId(
-    widget.arguments['host'] as String,
-  );
+  late final String _hostId = widget.arguments['host']?.toString() ?? '';
+  late final WindowController? host = _hostId.isEmpty
+      ? null
+      : WindowController.fromWindowId(_hostId);
   final after = <String, int>{};
   Timer? timer;
   bool polling = false;
+  bool _closingWindow = false;
   String _lastFingerprint = '';
   @override
   void initState() {
     super.initState();
-    model.currentId = widget.arguments['first'] as String;
-    model.secondarySessionId = widget.arguments['second'] as String;
+    model.currentId = widget.arguments['first']?.toString() ?? '';
+    model.secondarySessionId = widget.arguments['second']?.toString() ?? '';
     model.splitMode = 1;
     model.remoteAction = (id, action, data) async {
-      await host.invokeMethod('action', {
-        'id': id,
-        'action': action,
-        'data': data,
-      });
+      final target = host;
+      if (target == null) throw StateError('主窗口不可用');
+      await target
+          .invokeMethod('action', {'id': id, 'action': action, 'data': data})
+          .timeout(const Duration(seconds: 5));
       await poll();
     };
     widget.controller.setWindowMethodHandler((call) async {
       if (call.method == 'close') {
-        unawaited(Future<void>.delayed(Duration.zero, closeDesktopWindow));
+        if (!_closingWindow) {
+          _closingWindow = true;
+          timer?.cancel();
+          unawaited(Future<void>.delayed(Duration.zero, closeDesktopWindow));
+        }
         return true;
       }
       return null;
     });
-    unawaited(poll());
-    timer = Timer.periodic(
-      const Duration(milliseconds: 150),
-      (_) => unawaited(poll()),
-    );
+    if (host == null) {
+      model.storageError = '无效的主窗口参数';
+    } else {
+      unawaited(poll());
+      timer = Timer.periodic(
+        const Duration(milliseconds: 150),
+        (_) => unawaited(poll()),
+      );
+    }
   }
 
   Future<void> poll() async {
-    if (polling || !mounted) return;
+    final target = host;
+    if (target == null || polling || _closingWindow || !mounted) return;
     polling = true;
     try {
-      final raw = await host.invokeMethod('snapshot', {
-        'ids': [model.currentId, model.secondarySessionId],
-        'after': after,
-      });
-      if (!mounted || raw == null) return;
-      final data = Map<String, dynamic>.from(raw as Map);
-      final views = (data['views'] as List)
-          .map((v) => Map<String, dynamic>.from(v as Map))
-          .toList();
-      final fingerprint = jsonEncode({
-        'dark': data['dark'],
-        'manifest': data['manifest'],
-        'views': [
-          for (final view in views) {...view}..remove('logs'),
-        ],
-      });
-      if (_lastFingerprint == fingerprint &&
-          views.every((v) => (v['logs'] as List).isEmpty)) {
-        return;
-      }
-      _lastFingerprint = fingerprint;
-
-      final manifest = (data['manifest'] as List)
-          .map((v) => Map<String, dynamic>.from(v as Map))
-          .toList();
-      final ids = manifest.map((v) => v['id']).toSet();
-      for (final s
-          in model.sessions.where((s) => !ids.contains(s.id)).toList()) {
-        model.sessions.remove(s);
-        s.dispose();
-        after.remove(s.id);
-      }
-      for (final value in manifest) {
-        final existing = model.sessions
-            .where((s) => s.id == value['id'])
-            .firstOrNull;
-        if (existing == null) {
-          model.sessions.add(
-            Session.fromJson(value)
-              ..mirroredConnected = false
-              ..mirroredCanSend = false,
-          );
-        } else {
-          existing.config = ConnectionConfig.fromJson(
-            Map<String, dynamic>.from(value['config'] as Map),
-          );
-        }
-      }
-      for (final rawView in data['views'] as List) {
-        final view = Map<String, dynamic>.from(rawView as Map);
-        final s = model.sessions.firstWhere((s) => s.id == view['id']);
-        s.mirroredConnected = view['connected'];
-        s.mirroredCanSend = view['canSend'];
-        s.state = view['state'];
-        s.running = view['running'];
-        s.task = view['task'];
-        s.rx = view['rx'];
-        s.tx = view['tx'];
-        if (view['reset'] == true || view['empty'] == true) {
-          s.logs.clear();
-          s.rawBytes = 0;
-        }
-        for (final rawEntry in view['logs'] as List) {
-          final e = Map<String, dynamic>.from(rawEntry as Map);
-          final entry = LogEntry(
-            e['direction'],
-            (e['bytes'] as List).cast<int>(),
-            id: e['id'],
-            time: DateTime.parse(e['time']),
-            endpoint: e['endpoint'],
-            message: e['message'],
-          );
-          s.addLog(entry);
-          entry.sequence = e['sequence'];
-          s.sequence = entry.sequence;
-          after[s.id] = entry.sequence;
-        }
-        while (s.logs.length > 4000 || s.rawBytes > 4 * 1024 * 1024) {
-          s.rawBytes -= s.logs.removeFirst().bytes.length;
-          s.dropped++;
-        }
-        s.changed();
-      }
-      model.dark = data['dark'];
-      model.ready = true;
-      model.storageError = '';
-      if (model.sessions.isNotEmpty) {
-        if (!ids.contains(model.currentId)) {
-          model.currentId = model.sessions.first.id;
-        }
-        if (!ids.contains(model.secondarySessionId)) {
-          model.secondarySessionId = model.sessions.last.id;
-        }
-      }
-      model.refresh();
+      final raw = await target
+          .invokeMethod('snapshot', {
+            'ids': [model.currentId, model.secondarySessionId],
+            'after': after,
+          })
+          .timeout(const Duration(seconds: 3));
+      if (!mounted || _closingWindow || raw == null) return;
+      _lastFingerprint = applyCompareSnapshot(
+        model,
+        after,
+        raw,
+        lastFingerprint: _lastFingerprint,
+      );
     } catch (e) {
-      if (mounted) {
+      if (mounted && !_closingWindow) {
         for (final s in model.sessions) {
           s.mirroredConnected = s.mirroredCanSend = false;
         }
@@ -385,6 +474,7 @@ class _CompareWindowState extends State<CompareWindow> {
 
   @override
   void dispose() {
+    _closingWindow = true;
     timer?.cancel();
     model.dispose();
     super.dispose();
@@ -417,7 +507,7 @@ class _CompareWindowState extends State<CompareWindow> {
                     const Spacer(),
                     Segment(
                       labels: const ['左右分屏', '上下分屏'],
-                      value: model.splitMode - 1,
+                      value: (model.splitMode - 1).clamp(0, 1),
                       onChanged: (v) {
                         model.splitMode = v + 1;
                         model.refresh();

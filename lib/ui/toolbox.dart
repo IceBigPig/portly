@@ -37,7 +37,8 @@ class ToolResult {
   final Map<String, String> rows;
   final List<int>? bytes;
   final String status;
-  ToolResult(this.rows, {this.bytes, this.status = '计算有效'});
+  final RadixResult? radixResult;
+  ToolResult(this.rows, {this.bytes, this.status = '计算有效', this.radixResult});
 }
 
 class Toolbox extends StatefulWidget {
@@ -217,6 +218,7 @@ class _ToolboxState extends State<Toolbox> {
           bytes: order == 'LE' ? r.be.reversed.toList() : r.be,
           status:
               '有效 · ${signed ? 'Int' : 'Uint'}$width · ${pattern ? '位模式输入' : '数学数值输入'}',
+          radixResult: r,
         );
       case 3:
         var text = input;
@@ -583,9 +585,9 @@ class _ToolboxState extends State<Toolbox> {
                                 ],
                               ),
                             ),
-                            if (tool == 2) ...[
+                            if (tool == 2 && result.radixResult != null) ...[
                               const SizedBox(height: 14),
-                              _bitViewer(),
+                              _bitViewer(result.radixResult!),
                             ],
                           ] else
                             Panel(
@@ -596,7 +598,7 @@ class _ToolboxState extends State<Toolbox> {
                                     Icons.info_outline_rounded,
                                     color: inputs[tool].text.isEmpty
                                         ? muted
-                                        : const Color(0xFFD05A65),
+                                        : dangerColor(context),
                                     size: 20,
                                   ),
                                   const SizedBox(width: 12),
@@ -707,10 +709,10 @@ class _ToolboxState extends State<Toolbox> {
                               ),
                             ),
                             if (tool == i)
-                              const Icon(
+                              Icon(
                                 Icons.chevron_right_rounded,
                                 size: 15,
-                                color: blue,
+                                color: accent(context),
                               ),
                           ],
                         ),
@@ -1069,19 +1071,20 @@ class _ToolboxState extends State<Toolbox> {
             ? '含 UTC offset 的日期先确定唯一时刻；未写 offset 时使用所选时区'
             : '秒最多支持三位小数；毫秒为整数；负数秒输出采用 floor'
       : 'HEX 接受连续偶数位、空白分隔字节及逐字节 0x 前缀；不自动补零';
-  Widget _bitViewer() {
-    final r = convertRadix(
-      inputs[2].text,
-      radix: radix,
-      width: width,
-      signed: signed,
-      bitPattern: pattern,
-    );
+  Widget _bitViewer(RadixResult r) {
+    final activeAccent = accent(context);
+    final instant = MediaQuery.disableAnimationsOf(context);
     return Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('位查看器与运算', style: TextStyle(fontWeight: FontWeight.w600)),
+          const Row(
+            children: [
+              Text('位查看器与运算', style: TextStyle(fontWeight: FontWeight.w600)),
+              SizedBox(width: 8),
+              Text('点击位可翻转', style: TextStyle(fontSize: 10, color: muted)),
+            ],
+          ),
           const SizedBox(height: 15),
           Wrap(
             spacing: 3,
@@ -1090,22 +1093,52 @@ class _ToolboxState extends State<Toolbox> {
               final index = width - i - 1,
                   enabled = r.bits & (BigInt.one << index) != BigInt.zero;
               return Tooltip(
-                message: 'Bit $index',
-                child: Container(
-                  width: 22,
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  decoration: BoxDecoration(
-                    color: enabled
-                        ? blue.withValues(alpha: .12)
-                        : Theme.of(context).scaffoldBackgroundColor,
-                    borderRadius: BorderRadius.circular(5),
-                  ),
-                  child: Text(
-                    enabled ? '1' : '0',
-                    textAlign: TextAlign.center,
-                    style: mono.copyWith(
-                      fontSize: 10,
-                      color: enabled ? blue : muted,
+                message: 'Bit $index · 点击翻转',
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () {
+                      final nextBits = r.bits ^ (BigInt.one << index);
+                      final nextValue = signed && !pattern
+                          ? nextBits.toSigned(width)
+                          : nextBits;
+                      final formatted = nextValue
+                          .toRadixString(radix)
+                          .toUpperCase();
+                      update(() {
+                        inputs[2].text = formatted;
+                        m.toolDrafts['input2'] = formatted;
+                      });
+                    },
+                    child: AnimatedContainer(
+                      duration: instant
+                          ? Duration.zero
+                          : const Duration(milliseconds: 150),
+                      curve: Curves.easeOutCubic,
+                      width: 22,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: enabled
+                            ? activeAccent.withValues(alpha: .15)
+                            : Theme.of(context).scaffoldBackgroundColor,
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(
+                          color: enabled
+                              ? activeAccent.withValues(alpha: .35)
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: Text(
+                        enabled ? '1' : '0',
+                        textAlign: TextAlign.center,
+                        style: mono.copyWith(
+                          fontSize: 10,
+                          fontWeight: enabled
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: enabled ? activeAccent : muted,
+                        ),
+                      ),
                     ),
                   ),
                 ),

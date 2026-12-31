@@ -31,7 +31,7 @@ class AppStorage {
   Future<void>? _closeFuture;
   Future<void> get closed => _closeFuture ?? Future<void>.value();
   String location = '';
-  ReceivePort? _replies;
+  ReceivePort? _replies, _exitPort, _errorPort;
   SendPort? _worker;
   int _next = 0;
   final _pending = <int, Completer<dynamic>>{};
@@ -213,6 +213,8 @@ class AppStorage {
     _owner = owner;
     _ownerKey = key;
     _replies = ReceivePort();
+    _exitPort = ReceivePort();
+    _errorPort = ReceivePort();
     final ready = Completer<dynamic>();
     _pending[0] = ready;
     _replies!.listen((dynamic message) {
@@ -229,16 +231,54 @@ class AppStorage {
         pending.completeError(StateError(values[2] as String));
       }
     });
-    try {
-      await Isolate.spawn(_storageWorker, [_replies!.sendPort, location]);
-      return (await ready.future) as Map<String, dynamic>?;
-    } catch (_) {
-      _replies?.close();
-      _replies = null;
+    _errorPort!.listen((dynamic err) {
+      final failure = StateError('存储工作线程异常退出：$err');
       _worker = null;
+      historyError = '$failure';
+      _failPending(failure);
+      _closePorts();
+      _releaseOwner();
+    });
+    _exitPort!.listen((dynamic _) {
+      if (_closing) return;
+      final failure = StateError('存储工作线程意外退出');
+      _worker = null;
+      _failPending(failure);
+      _closePorts();
+      _releaseOwner();
+    });
+    try {
+      await Isolate.spawn(
+        _storageWorker,
+        [_replies!.sendPort, location],
+        onExit: _exitPort!.sendPort,
+        onError: _errorPort!.sendPort,
+      );
+      return (await ready.future) as Map<String, dynamic>?;
+    } catch (e) {
+      _worker = null;
+      _failPending(e);
+      _closePorts();
       _releaseOwner();
       rethrow;
     }
+  }
+
+  void _failPending(Object error) {
+    final items = _pending.values.toList(growable: false);
+    _pending.clear();
+    for (final completer in items) {
+      if (!completer.isCompleted) completer.completeError(error);
+    }
+  }
+
+  void _closePorts() {
+    _replies?.close();
+    _replies = null;
+    _exitPort?.close();
+    _exitPort = null;
+    _errorPort?.close();
+    _errorPort = null;
   }
 
   void _releaseOwner() {
@@ -298,9 +338,11 @@ class AppStorage {
         closeError = '$e';
         historyError = '历史存储关闭失败：$e';
       } finally {
+        _historyTimer?.cancel();
+        _historyTimer = null;
         _worker = null;
-        _replies?.close();
-        _replies = null;
+        _failPending(StateError('存储已关闭'));
+        _closePorts();
         _releaseOwner();
         done.complete();
       }
@@ -1004,7 +1046,11 @@ class LogArchive {
   void cancel() {
     ++_generation;
     for (final service in _services.values) {
-      unawaited(service.request('cancel', identityHashCode(this).toString()));
+      unawaited(
+        service
+            .request('cancel', identityHashCode(this).toString())
+            .catchError((Object _) {}),
+      );
     }
   }
 
@@ -1024,9 +1070,13 @@ class LogArchive {
   Future<void> close() async {
     _closed = true;
     cancel();
+    final owner = identityHashCode(this).toString();
     final services = _services.values.toList();
     _services.clear();
     for (final service in services) {
+      try {
+        await service.request('release_owner', owner);
+      } catch (_) {}
       await service.release();
     }
   }
@@ -1036,11 +1086,28 @@ class _ArchiveService {
   static final _workers = <String, Future<_ArchiveService>>{};
   final String directory;
   final ReceivePort _replies = ReceivePort();
+  final ReceivePort _exitPort = ReceivePort();
+  final ReceivePort _errorPort = ReceivePort();
   final _pending = <int, Completer<dynamic>>{};
   late SendPort _worker;
   int _id = 0, _references = 0;
+  bool _dead = false;
   Future<void>? _closing;
   _ArchiveService(this.directory);
+
+  void _failAll(Object error) {
+    _dead = true;
+    _workers.remove(directory);
+    final items = _pending.values.toList(growable: false);
+    _pending.clear();
+    for (final pending in items) {
+      if (!pending.isCompleted) pending.completeError(error);
+    }
+    _replies.close();
+    _exitPort.close();
+    _errorPort.close();
+  }
+
   static Future<_ArchiveService> acquire(
     String path, {
     LogRecordingOptions? options,
@@ -1057,9 +1124,11 @@ class _ArchiveService {
         if (values[0] == 0) {
           if (values[1] == true) {
             service._worker = values[2] as SendPort;
-            ready.complete();
+            if (!ready.isCompleted) ready.complete();
           } else {
-            ready.completeError(StateError(values[2] as String));
+            if (!ready.isCompleted) {
+              ready.completeError(StateError(values[2] as String));
+            }
           }
           return;
         }
@@ -1071,22 +1140,34 @@ class _ArchiveService {
           completion.completeError(StateError(values[2] as String));
         }
       });
+      service._errorPort.listen((dynamic err) {
+        final failure = StateError('日志索引工作线程异常退出：$err');
+        if (!ready.isCompleted) ready.completeError(failure);
+        if (service._closing == null) service._failAll(failure);
+      });
+      service._exitPort.listen((dynamic _) {
+        if (service._closing != null) return;
+        final failure = StateError('日志索引工作线程意外退出');
+        if (!ready.isCompleted) ready.completeError(failure);
+        service._failAll(failure);
+      });
       try {
-        await Isolate.spawn(_archiveWorker, [
-          service._replies.sendPort,
-          key,
-          options?.toJson(),
-        ]);
+        await Isolate.spawn(
+          _archiveWorker,
+          [service._replies.sendPort, key, options?.toJson()],
+          onExit: service._exitPort.sendPort,
+          onError: service._errorPort.sendPort,
+        );
         await ready.future;
         return service;
-      } catch (_) {
-        service._replies.close();
+      } catch (e) {
+        service._failAll(e);
         rethrow;
       }
     });
     try {
       final service = await pending;
-      if (service._closing != null) {
+      if (service._closing != null || service._dead) {
         await service._closing;
         return await acquire(key, options: options);
       }
@@ -1099,6 +1180,9 @@ class _ArchiveService {
   }
 
   Future<dynamic> request(String action, [dynamic value]) {
+    if (_dead || (_closing != null && action != 'close')) {
+      return Future.error(StateError('日志任务已关闭'));
+    }
     final id = ++_id, done = Completer<dynamic>();
     _pending[id] = done;
     _worker.send([id, action, value]);
@@ -1110,14 +1194,11 @@ class _ArchiveService {
     final done = Completer<void>();
     _closing = done.future;
     try {
-      await request('close');
-    } finally {
-      _workers.remove(directory);
-      for (final pending in _pending.values) {
-        pending.completeError(StateError('日志任务已关闭'));
+      if (!_dead) {
+        await request('close');
       }
-      _pending.clear();
-      _replies.close();
+    } finally {
+      _failAll(StateError('日志任务已关闭'));
       done.complete();
     }
   }
@@ -1269,6 +1350,10 @@ void _archiveWorker(List<dynamic> arguments) {
           break;
         case 'cancel':
           searches[value as String] = (searches[value] ?? 0) + 1;
+          reply(null);
+          break;
+        case 'release_owner':
+          searches.remove(value as String);
           reply(null);
           break;
         case 'search':

@@ -123,6 +123,7 @@ class IoTransport
   final ConnectionConfig config;
   final _events = StreamController<TransportEvent>.broadcast();
   final _clients = <String, Socket>{};
+  final _clientSubscriptions = <String, StreamSubscription<dynamic>>{};
   final _subscriptions = <StreamSubscription<dynamic>>[];
   Socket? _socket;
   ServerSocket? _server;
@@ -214,7 +215,12 @@ class IoTransport
           settings.rts = config.rts! ? SerialPortRts.on : SerialPortRts.off;
         }
         // SerialPort owns an assigned config and disposes it on replacement/close.
-        port.config = settings;
+        try {
+          port.config = settings;
+        } catch (_) {
+          settings.dispose();
+          rethrow;
+        }
         _serialStatus = SerialStatus(
           dtr: settings.dtr == 0
               ? false
@@ -299,16 +305,15 @@ class IoTransport
             final endpoint =
                 '${client.remoteAddress.address}:${client.remotePort}';
             emit(TransportEvent(message: '客户端接入：$endpoint'));
-            _subscriptions.add(
-              client.listen(
-                (data) => emit(TransportEvent(bytes: data, endpoint: id)),
-                onError: (Object e) =>
-                    emit(TransportEvent(message: '$endpoint：$e')),
-                onDone: () {
-                  _clients.remove(id);
-                  emit(TransportEvent(message: '客户端离线：$endpoint'));
-                },
-              ),
+            _clientSubscriptions[id] = client.listen(
+              (data) => emit(TransportEvent(bytes: data, endpoint: id)),
+              onError: (Object e) =>
+                  emit(TransportEvent(message: '$endpoint：$e')),
+              onDone: () {
+                _clients.remove(id);
+                _clientSubscriptions.remove(id);
+                emit(TransportEvent(message: '客户端离线：$endpoint'));
+              },
             );
           }, onError: error),
         );
@@ -352,16 +357,33 @@ class IoTransport
     }
   }
 
+  bool _checkingPresence = false;
+
   void _pollSerial() {
     if (_closed || _serial == null) return;
-    try {
-      if (!SerialPort.availablePorts.contains(config.port)) {
-        emit(TransportEvent(message: '串口设备已移除', closed: true));
-        _serialMonitor?.cancel();
-        return;
-      }
-    } catch (_) {
-      /* Enumeration errors are not evidence of removal. */
+    if (!_checkingPresence) {
+      _checkingPresence = true;
+      final expectedPort = config.port;
+      final ignoreCase = Platform.isWindows;
+      unawaited(
+        Isolate.run(() => SerialPort.availablePorts)
+            .then((ports) {
+              if (_closed || _serial == null) return;
+              final present = ignoreCase
+                  ? ports.any(
+                      (p) => p.toUpperCase() == expectedPort.toUpperCase(),
+                    )
+                  : ports.contains(expectedPort);
+              if (!present) {
+                emit(TransportEvent(message: '串口设备已移除', closed: true));
+                _serialMonitor?.cancel();
+              }
+            })
+            .catchError((Object _) {
+              /* Enumeration errors are not evidence of removal. */
+            })
+            .whenComplete(() => _checkingPresence = false),
+      );
     }
     bool? cts, dsr;
     String issue = '';
@@ -372,14 +394,21 @@ class IoTransport
     } catch (_) {
       issue = 'CTS / DSR 不可用';
     }
-    _serialStatus = SerialStatus(
+    final next = SerialStatus(
       dtr: _serialStatus.dtr,
       rts: _serialStatus.rts,
       cts: cts,
       dsr: dsr,
       error: issue,
     );
-    emit(TransportEvent(serialStatus: _serialStatus));
+    if (next.dtr != _serialStatus.dtr ||
+        next.rts != _serialStatus.rts ||
+        next.cts != _serialStatus.cts ||
+        next.dsr != _serialStatus.dsr ||
+        next.error != _serialStatus.error) {
+      _serialStatus = next;
+      emit(TransportEvent(serialStatus: _serialStatus));
+    }
   }
 
   @override
@@ -391,7 +420,12 @@ class IoTransport
     final settings = SerialPortConfig();
     if (dtr != null) settings.dtr = dtr ? SerialPortDtr.on : SerialPortDtr.off;
     if (rts != null) settings.rts = rts ? SerialPortRts.on : SerialPortRts.off;
-    _serialCall(() => _serial!.config = settings);
+    try {
+      _serialCall(() => _serial!.config = settings);
+    } catch (_) {
+      settings.dispose();
+      rethrow;
+    }
     _serialStatus = SerialStatus(
       dtr: dtr ?? _serialStatus.dtr,
       rts: rts ?? _serialStatus.rts,
@@ -554,6 +588,7 @@ class IoTransport
 
   @override
   Future<void> disconnectPeer(String id) async {
+    await _clientSubscriptions.remove(id)?.cancel();
     _clients.remove(id)?.destroy();
     emit(TransportEvent(message: '已断开客户端'));
   }
@@ -575,6 +610,11 @@ class IoTransport
     for (final sub in _subscriptions) {
       await sub.cancel();
     }
+    _subscriptions.clear();
+    for (final sub in _clientSubscriptions.values.toList()) {
+      await sub.cancel();
+    }
+    _clientSubscriptions.clear();
     _serialReadTimer?.cancel();
     if (_serial != null) {
       _serial!.close();

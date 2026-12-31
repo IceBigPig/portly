@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../state/app_model.dart';
@@ -25,7 +27,10 @@ class _CompareWorkspaceState extends State<CompareWorkspace> {
         m.current;
     return LayoutBuilder(
       builder: (context, box) {
-        final extent = (vertical ? box.maxHeight : box.maxWidth) - 12;
+        final extent = math.max(
+          1.0,
+          (vertical ? box.maxHeight : box.maxWidth) - 12,
+        );
         return Flex(
           direction: vertical ? Axis.vertical : Axis.horizontal,
           children: [
@@ -40,31 +45,12 @@ class _CompareWorkspaceState extends State<CompareWorkspace> {
                 onSelect: m.selectSession,
               ),
             ),
-            MouseRegion(
-              cursor: vertical
-                  ? SystemMouseCursors.resizeUpDown
-                  : SystemMouseCursors.resizeLeftRight,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanUpdate: (e) => setState(
-                  () => ratio =
-                      (ratio + (vertical ? e.delta.dy : e.delta.dx) / extent)
-                          .clamp(.3, .7),
-                ),
-                child: SizedBox(
-                  width: vertical ? double.infinity : 12,
-                  height: vertical ? 12 : double.infinity,
-                  child: Center(
-                    child: Container(
-                      width: vertical ? 32 : 3,
-                      height: vertical ? 3 : 32,
-                      decoration: BoxDecoration(
-                        color: muted.withValues(alpha: .25),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                ),
+            HoverSplitter(
+              axis: vertical ? Axis.horizontal : Axis.vertical,
+              onDragUpdate: (e) => setState(
+                () => ratio =
+                    (ratio + (vertical ? e.delta.dy : e.delta.dx) / extent)
+                        .clamp(.3, .7),
               ),
             ),
             Expanded(
@@ -131,14 +117,18 @@ class ComparePane extends StatelessWidget {
                       ? '停止重连'
                       : '打开连接',
                   () async {
-                    if (remote) {
-                      await model.remoteAction?.call(s.id, 'connect', null);
-                      return;
-                    }
-                    if (s.parametersLocked) {
-                      await s.disconnect();
-                    } else {
-                      await s.connect();
+                    try {
+                      if (remote) {
+                        await model.remoteAction?.call(s.id, 'connect', null);
+                        return;
+                      }
+                      if (s.parametersLocked) {
+                        await s.disconnect();
+                      } else {
+                        await s.connect();
+                      }
+                    } catch (e) {
+                      if (context.mounted) toast(context, '$e');
                     }
                   },
                 ),
@@ -193,11 +183,15 @@ class ComparePane extends StatelessWidget {
                 s.canSend && !s.running ? () => _send(context) : null,
               ),
               if (s.running)
-                iconAction(Icons.stop_rounded, '停止任务', () {
-                  if (remote) {
-                    model.remoteAction?.call(s.id, 'stop', null);
-                  } else {
-                    s.stop();
+                iconAction(Icons.stop_rounded, '停止任务', () async {
+                  try {
+                    if (remote) {
+                      await model.remoteAction?.call(s.id, 'stop', null);
+                    } else {
+                      s.stop();
+                    }
+                  } catch (e) {
+                    if (context.mounted) toast(context, '$e');
                   }
                 }),
             ],

@@ -1,5 +1,11 @@
 # 验证范围
 
+## 0.5.2
+
+- 自动化回归 284 项通过、1 项 Windows 原生 API 用例在 Linux 环境跳过；静态分析无错误与警告，Web Release 构建与打包校验脚本（26 项）全部通过。
+- 新增 `test/ux_polish_test.dart` 与 `test/stability_resilience_test.dart`，覆盖长循环 O(1) 取消监听、26 万波形样本/日志全局预算淘汰、任务运行中突发销毁、TCP 服务端 50 轮客户端高频接入/断开、SQLite/日志归档并发关闭与取消恢复、多窗口畸形/错位 IPC 快照与远程错误兜底，以及日志/波形暂停快照释放与 UI 动效交互。
+- 三个平台的实际原生构建、安装/启动/正常退出/卸载与校验和验证以 [发行流水线](https://github.com/IceBigPig/portly/actions/workflows/release.yml) 和随包报告为准；真实 USB 串口、驱动组合与长时实机运行仍需设备侧验收。
+
 ## 0.5.1
 
 - macOS 本地回归 266 项通过，真实 Windows API 用例在 macOS 明确跳过；静态分析无问题。

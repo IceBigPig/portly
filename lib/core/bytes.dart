@@ -22,9 +22,26 @@ Uint8List parseHex(String input) {
   return Uint8List.fromList(out);
 }
 
-String hex(Iterable<int> bytes) => bytes
-    .map((v) => v.toRadixString(16).padLeft(2, '0').toUpperCase())
-    .join(' ');
+final List<String> _hexTable = List<String>.generate(
+  256,
+  (i) => i.toRadixString(16).padLeft(2, '0').toUpperCase(),
+  growable: false,
+);
+
+String hex(Iterable<int> bytes) {
+  final buffer = StringBuffer();
+  var first = true;
+  for (final v in bytes) {
+    if (!first) buffer.writeCharCode(0x20);
+    first = false;
+    if (v >= 0 && v < 256) {
+      buffer.write(_hexTable[v]);
+    } else {
+      buffer.write(v.toRadixString(16).padLeft(2, '0').toUpperCase());
+    }
+  }
+  return buffer.toString();
+}
 
 Uint8List encodeText(String text, String encoding) {
   if (encoding == 'ASCII') {
@@ -56,7 +73,7 @@ String decodeText(List<int> bytes, String encoding, {bool preview = false}) {
   }
   if (bytes.length.isOdd) {
     if (preview) {
-      return '${decodeText(bytes.sublist(0, bytes.length - 1), encoding, preview: true)}�';
+      return '${decodeText(bytes.sublist(0, bytes.length - 1), encoding, preview: true)}\uFFFD';
     }
     throw const FormatException('UTF-16 需要偶数字节');
   }
@@ -89,13 +106,22 @@ String decodeText(List<int> bytes, String encoding, {bool preview = false}) {
   return String.fromCharCodes(codes);
 }
 
-int crc16(List<int> bytes) {
-  var crc = 0xFFFF;
-  for (final byte in bytes) {
-    crc ^= byte;
+final Uint16List _crc16Table = () {
+  final table = Uint16List(256);
+  for (var n = 0; n < 256; n++) {
+    var crc = n;
     for (var i = 0; i < 8; i++) {
       crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : crc >> 1;
     }
+    table[n] = crc;
+  }
+  return table;
+}();
+
+int crc16(List<int> bytes) {
+  var crc = 0xFFFF;
+  for (var i = 0; i < bytes.length; i++) {
+    crc = (crc >> 8) ^ _crc16Table[(crc ^ bytes[i]) & 0xFF];
   }
   return crc;
 }

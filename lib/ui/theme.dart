@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 
 const blue = Color(0xFF3269F6);
 const green = Color(0xFF18A77D);
+const amber = Color(0xFFE59524);
+const coral = Color(0xFFD95360);
 const muted = Color(0xFF8692A8);
 const ink = Color(0xFF202D45);
 const mono = TextStyle(
@@ -25,8 +27,25 @@ Color accent(BuildContext context) =>
     ? const Color(0xFF93B8FF)
     : blue;
 
-ThemeData appTheme(bool dark) {
-  final (fontFamily, fontFallbacks) = switch (defaultTargetPlatform) {
+Color successColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? const Color(0xFF34D399)
+    : green;
+
+Color dangerColor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? const Color(0xFFFF7A85)
+    : coral;
+
+final _themeCache = <(TargetPlatform, bool), ThemeData>{};
+
+ThemeData appTheme(bool dark) => _themeCache.putIfAbsent((
+  defaultTargetPlatform,
+  dark,
+), () => _buildAppTheme(dark, defaultTargetPlatform));
+
+ThemeData _buildAppTheme(bool dark, TargetPlatform platform) {
+  final (fontFamily, fontFallbacks) = switch (platform) {
     TargetPlatform.windows => (
       'Microsoft YaHei UI',
       const ['Microsoft YaHei', 'Segoe UI', 'Noto Sans CJK SC', 'Noto Sans SC'],
@@ -42,20 +61,20 @@ ThemeData appTheme(bool dark) {
     primary: dark ? const Color(0xFF93B8FF) : blue,
     secondary: dark ? const Color(0xFF93B8FF) : blue,
     brightness: dark ? Brightness.dark : Brightness.light,
-    surface: dark ? const Color(0xFF1C2434) : Colors.white,
+    surface: dark ? const Color(0xFF1A2232) : Colors.white,
   );
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(10),
     borderSide: BorderSide(
-      color: dark ? const Color(0xFF344159) : const Color(0xFFE3E8F2),
+      color: dark ? const Color(0xFF324058) : const Color(0xFFE2E8F2),
     ),
   );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: dark
-        ? const Color(0xFF141B28)
-        : const Color(0xFFF4F6FB),
+        ? const Color(0xFF121825)
+        : const Color(0xFFF3F6FB),
     fontFamily: fontFamily,
     fontFamilyFallback: fontFallbacks,
     textTheme: TextTheme(
@@ -70,16 +89,19 @@ ThemeData appTheme(bool dark) {
         color: dark ? Colors.white : ink,
       ),
     ),
-    dividerColor: dark ? const Color(0xFF303D52) : const Color(0xFFEDF0F6),
+    dividerColor: dark ? const Color(0xFF2B374C) : const Color(0xFFEAEEF6),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: dark ? const Color(0xFF202B3D) : const Color(0xFFFAFBFE),
+      fillColor: dark ? const Color(0xFF1F2A3C) : const Color(0xFFFAFBFE),
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       border: border,
       enabledBorder: border,
       focusedBorder: border.copyWith(
-        borderSide: const BorderSide(color: blue, width: 1.5),
+        borderSide: BorderSide(
+          color: dark ? const Color(0xFF93B8FF) : blue,
+          width: 1.5,
+        ),
       ),
       hintStyle: const TextStyle(color: muted, fontSize: 12),
     ),
@@ -100,7 +122,7 @@ ThemeData appTheme(bool dark) {
         padding: const EdgeInsets.symmetric(horizontal: 12),
         foregroundColor: dark ? Colors.white70 : ink,
         side: BorderSide(
-          color: dark ? const Color(0xFF3D4A60) : const Color(0xFFE0E6F1),
+          color: dark ? const Color(0xFF39475F) : const Color(0xFFE0E6F1),
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         textStyle: const TextStyle(fontSize: 12),
@@ -108,13 +130,14 @@ ThemeData appTheme(bool dark) {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: blue,
+        foregroundColor: dark ? const Color(0xFF93B8FF) : blue,
         textStyle: const TextStyle(fontSize: 12),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         foregroundColor: muted,
+        hoverColor: (dark ? Colors.white : blue).withValues(alpha: .07),
         iconSize: 18,
         minimumSize: const Size(32, 32),
         maximumSize: const Size(36, 36),
@@ -126,29 +149,47 @@ ThemeData appTheme(bool dark) {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      side: const BorderSide(color: Color(0xFFB8C3D7), width: 1.3),
+      side: BorderSide(
+        color: dark ? const Color(0xFF566682) : const Color(0xFFB8C3D7),
+        width: 1.3,
+      ),
     ),
     tooltipTheme: TooltipThemeData(
-      waitDuration: const Duration(milliseconds: 500),
+      waitDuration: const Duration(milliseconds: 450),
       decoration: BoxDecoration(
-        color: ink,
+        color: dark ? const Color(0xFF283449) : ink,
         borderRadius: BorderRadius.circular(7),
+        border: dark
+            ? Border.all(color: Colors.white.withValues(alpha: .08))
+            : null,
       ),
+      textStyle: const TextStyle(color: Colors.white, fontSize: 11),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: ink,
+      backgroundColor: dark ? const Color(0xFF263348) : ink,
+      contentTextStyle: const TextStyle(color: Colors.white, fontSize: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
     dialogTheme: DialogThemeData(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: dark ? const Color(0xFF2E3C54) : const Color(0xFFE7ECF5),
+        ),
+      ),
       backgroundColor: scheme.surface,
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: scheme.surface,
       surfaceTintColor: Colors.transparent,
       textStyle: TextStyle(fontSize: 12, color: scheme.onSurface),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: dark ? const Color(0xFF324058) : const Color(0xFFE3E8F2),
+        ),
+      ),
     ),
     scrollbarTheme: ScrollbarThemeData(
       thickness: const WidgetStatePropertyAll(4),
@@ -166,12 +207,12 @@ ThemeData appTheme(bool dark) {
         backgroundColor: WidgetStatePropertyAll(scheme.surface),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
-        elevation: const WidgetStatePropertyAll(6),
+        elevation: const WidgetStatePropertyAll(8),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(
-              color: dark ? const Color(0xFF344159) : const Color(0xFFE3E8F2),
+              color: dark ? const Color(0xFF324058) : const Color(0xFFE3E8F2),
             ),
           ),
         ),
@@ -192,18 +233,36 @@ class Panel extends StatelessWidget {
     this.color,
   });
   @override
-  Widget build(BuildContext context) => Material(
-    color: color ?? Theme.of(context).colorScheme.surface,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(18),
-      side: BorderSide(color: Theme.of(context).dividerColor),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Padding(padding: padding, child: child),
-  );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: isDark
+            ? const []
+            : [
+                BoxShadow(
+                  color: const Color(0xFF152238).withValues(alpha: .035),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+      ),
+      child: Material(
+        color: color ?? theme.colorScheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: theme.dividerColor),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(padding: padding, child: child),
+      ),
+    );
+  }
 }
 
-class Segment extends StatelessWidget {
+class Segment extends StatefulWidget {
   final List<String> labels;
   final int value;
   final ValueChanged<int> onChanged;
@@ -214,54 +273,181 @@ class Segment extends StatelessWidget {
     required this.onChanged,
   });
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(3),
-    decoration: BoxDecoration(
-      color: Theme.of(context).scaffoldBackgroundColor,
-      borderRadius: BorderRadius.circular(11),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: List.generate(
-        labels.length,
-        (i) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 1),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => onChanged(i),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
+  State<Segment> createState() => _SegmentState();
+}
+
+class _SegmentState extends State<Segment> {
+  final _trackKey = GlobalKey();
+  late List<GlobalKey> _itemKeys = _buildKeys(widget.labels.length);
+  double? _pillLeft, _pillWidth;
+  int _hovered = -1;
+
+  List<GlobalKey> _buildKeys(int count) =>
+      List<GlobalKey>.generate(count, (_) => GlobalKey(), growable: false);
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleMeasure();
+  }
+
+  @override
+  void didUpdateWidget(Segment oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.labels.length != widget.labels.length) {
+      _itemKeys = _buildKeys(widget.labels.length);
+      _pillLeft = null;
+      _pillWidth = null;
+    }
+    if (oldWidget.value != widget.value ||
+        oldWidget.labels.length != widget.labels.length ||
+        !listEquals(oldWidget.labels, widget.labels)) {
+      _scheduleMeasure();
+    }
+  }
+
+  void _scheduleMeasure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _measureSelected();
+    });
+  }
+
+  void _measureSelected() {
+    final index = widget.value;
+    if (index < 0 || index >= _itemKeys.length) return;
+    final trackBox = _trackKey.currentContext?.findRenderObject() as RenderBox?;
+    final itemBox =
+        _itemKeys[index].currentContext?.findRenderObject() as RenderBox?;
+    if (trackBox == null ||
+        itemBox == null ||
+        !trackBox.hasSize ||
+        !itemBox.hasSize) {
+      return;
+    }
+    final offset = itemBox.localToGlobal(Offset.zero, ancestor: trackBox);
+    final left = offset.dx;
+    final width = itemBox.size.width;
+    if (_pillLeft != left || _pillWidth != width) {
+      setState(() {
+        _pillLeft = left;
+        _pillWidth = width;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final instant = MediaQuery.disableAnimationsOf(context);
+    final duration = instant
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    final hasMeasured = _pillLeft != null && _pillWidth != null;
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: theme.scaffoldBackgroundColor,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: theme.dividerColor.withValues(alpha: isDark ? .6 : .5),
+          width: .8,
+        ),
+      ),
+      child: Stack(
+        key: _trackKey,
+        children: [
+          if (hasMeasured)
+            AnimatedPositioned(
+              duration: duration,
               curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
-              decoration: BoxDecoration(
-                color: value == i
-                    ? Theme.of(context).colorScheme.surface
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-                boxShadow: value == i
-                    ? [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: .04),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
+              left: _pillLeft!,
+              top: 0,
+              bottom: 0,
+              width: _pillWidth!,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    borderRadius: BorderRadius.circular(8),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark ? .24 : .06,
                         ),
-                      ]
-                    : [],
-              ),
-              child: Text(
-                labels[i],
-                style: TextStyle(
-                  fontSize: 12,
-                  color: value == i ? accent(context) : muted,
-                  fontWeight: value == i ? FontWeight.w600 : FontWeight.w400,
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(widget.labels.length, (i) {
+              final selected = widget.value == i;
+              final hovered = _hovered == i && !selected;
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1),
+                child: MouseRegion(
+                  onEnter: (_) => setState(() => _hovered = i),
+                  onExit: (_) {
+                    if (_hovered == i) setState(() => _hovered = -1);
+                  },
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => widget.onChanged(i),
+                    child: AnimatedContainer(
+                      key: _itemKeys[i],
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 15,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selected && !hasMeasured
+                            ? theme.colorScheme.surface
+                            : hovered
+                            ? theme.colorScheme.onSurface.withValues(alpha: .04)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: AnimatedDefaultTextStyle(
+                        duration: duration,
+                        curve: Curves.easeOutCubic,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontFamily: theme.textTheme.bodyMedium?.fontFamily,
+                          fontFamilyFallback:
+                              theme.textTheme.bodyMedium?.fontFamilyFallback,
+                          color: selected
+                              ? accent(context)
+                              : hovered
+                              ? theme.colorScheme.onSurface.withValues(
+                                  alpha: .82,
+                                )
+                              : muted,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                        child: Text(widget.labels[i]),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
           ),
-        ),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 class Pick<T> extends StatefulWidget {
@@ -281,6 +467,8 @@ class Pick<T> extends StatefulWidget {
 class _PickState<T> extends State<Pick<T>> {
   final _focus = FocusNode();
   final _menu = MenuController();
+  bool _open = false;
+  bool _hovered = false;
   @override
   void dispose() {
     _focus.dispose();
@@ -295,10 +483,17 @@ class _PickState<T> extends State<Pick<T>> {
           onChanged = widget.onChanged;
       final theme = Theme.of(context), enabled = onChanged != null;
       final width = bounds.maxWidth.isFinite ? bounds.maxWidth : 220.0;
+      final instant = MediaQuery.disableAnimationsOf(context);
       return MenuAnchor(
         controller: _menu,
         childFocusNode: _focus,
         consumeOutsideTap: true,
+        onOpen: () {
+          if (mounted) setState(() => _open = true);
+        },
+        onClose: () {
+          if (mounted) setState(() => _open = false);
+        },
         style: MenuStyle(
           minimumSize: WidgetStatePropertyAll(Size(width, 0)),
           maximumSize: const WidgetStatePropertyAll(Size(double.infinity, 300)),
@@ -322,7 +517,7 @@ class _PickState<T> extends State<Pick<T>> {
                   ),
                   backgroundColor: WidgetStateProperty.resolveWith(
                     (states) => entry.key == value
-                        ? accent(context).withValues(alpha: .1)
+                        ? accent(context).withValues(alpha: .11)
                         : states.contains(WidgetState.hovered) ||
                               states.contains(WidgetState.focused)
                         ? theme.scaffoldBackgroundColor
@@ -349,62 +544,77 @@ class _PickState<T> extends State<Pick<T>> {
           bindings: {
             const SingleActivator(LogicalKeyboardKey.escape): controller.close,
           },
-          child: Tooltip(
-            message: options[value] ?? '',
-            waitDuration: const Duration(milliseconds: 800),
-            child: OutlinedButton(
-              focusNode: _focus,
-              onPressed: enabled
-                  ? () {
-                      _focus.requestFocus();
-                      if (controller.isOpen) {
-                        controller.close();
-                      } else {
-                        controller.open();
+          child: MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: Tooltip(
+              message: options[value] ?? '',
+              waitDuration: const Duration(milliseconds: 800),
+              child: OutlinedButton(
+                focusNode: _focus,
+                onPressed: enabled
+                    ? () {
+                        _focus.requestFocus();
+                        if (controller.isOpen) {
+                          controller.close();
+                        } else {
+                          controller.open();
+                        }
                       }
-                    }
-                  : null,
-              style: ButtonStyle(
-                minimumSize: WidgetStatePropertyAll(Size(width, 36)),
-                padding: const WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(horizontal: 11),
-                ),
-                backgroundColor: WidgetStatePropertyAll(
-                  theme.inputDecorationTheme.fillColor,
-                ),
-                side: WidgetStateProperty.resolveWith(
-                  (states) => BorderSide(
-                    color: states.contains(WidgetState.focused)
-                        ? accent(context)
-                        : theme
-                              .inputDecorationTheme
-                              .enabledBorder!
-                              .borderSide
-                              .color,
-                    width: states.contains(WidgetState.focused) ? 1.5 : 1,
+                    : null,
+                style: ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll(Size(width, 36)),
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 11),
                   ),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      options[value] ?? '',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                        color: enabled ? theme.colorScheme.onSurface : muted,
-                      ),
+                  backgroundColor: WidgetStatePropertyAll(
+                    theme.inputDecorationTheme.fillColor,
+                  ),
+                  side: WidgetStateProperty.resolveWith(
+                    (states) => BorderSide(
+                      color: _open || states.contains(WidgetState.focused)
+                          ? accent(context)
+                          : _hovered && enabled
+                          ? accent(context).withValues(alpha: .45)
+                          : theme
+                                .inputDecorationTheme
+                                .enabledBorder!
+                                .borderSide
+                                .color,
+                      width: _open || states.contains(WidgetState.focused)
+                          ? 1.5
+                          : 1,
                     ),
                   ),
-                  const SizedBox(width: 5),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 17,
-                    color: muted,
-                  ),
-                ],
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        options[value] ?? '',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w400,
+                          color: enabled ? theme.colorScheme.onSurface : muted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    AnimatedRotation(
+                      turns: _open ? .5 : 0,
+                      duration: instant
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 17,
+                        color: _open ? accent(context) : muted,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -479,28 +689,216 @@ class Labeled extends StatelessWidget {
   );
 }
 
-class StatusDot extends StatelessWidget {
+class StatusDot extends StatefulWidget {
   final bool active;
-  const StatusDot(this.active, {super.key});
+  final Color? activeColor;
+  const StatusDot(this.active, {super.key, this.activeColor});
   @override
-  Widget build(BuildContext context) => AnimatedContainer(
-    duration: const Duration(milliseconds: 220),
-    width: 7,
-    height: 7,
-    decoration: BoxDecoration(
-      color: active ? green : const Color(0xFFB6C0D1),
-      shape: BoxShape.circle,
-      boxShadow: active
-          ? [
-              BoxShadow(
-                color: green.withValues(alpha: .15),
-                blurRadius: 0,
-                spreadRadius: 3,
-              ),
-            ]
-          : [],
-    ),
+  State<StatusDot> createState() => _StatusDotState();
+}
+
+class _StatusDotState extends State<StatusDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ripple = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
   );
+
+  @override
+  void didUpdateWidget(StatusDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active) {
+      if (!MediaQuery.disableAnimationsOf(context)) {
+        _ripple.forward(from: 0);
+      }
+    } else if (!widget.active) {
+      _ripple.reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ripple.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.activeColor ?? successColor(context);
+    return SizedBox(
+      width: 13,
+      height: 13,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          AnimatedBuilder(
+            animation: _ripple,
+            builder: (context, _) {
+              final t = Curves.easeOutCubic.transform(_ripple.value);
+              if (_ripple.isDismissed || _ripple.isCompleted) {
+                return const SizedBox.shrink();
+              }
+              return Container(
+                width: 7 + 12 * t,
+                height: 7 + 12 * t,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: color.withValues(alpha: (1 - t) * .65),
+                    width: 1.5,
+                  ),
+                ),
+              );
+            },
+          ),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: widget.active ? color : const Color(0xFFB6C0D1),
+              shape: BoxShape.circle,
+              boxShadow: widget.active
+                  ? [
+                      BoxShadow(
+                        color: color.withValues(alpha: .22),
+                        blurRadius: 4,
+                        spreadRadius: 2,
+                      ),
+                    ]
+                  : const [],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Finite one-shot activity LED that flashes briefly when [count] increases.
+class ActivityLed extends StatefulWidget {
+  final int count;
+  final Color color;
+  const ActivityLed({super.key, required this.count, required this.color});
+  @override
+  State<ActivityLed> createState() => _ActivityLedState();
+}
+
+class _ActivityLedState extends State<ActivityLed>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _flash = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  );
+
+  @override
+  void didUpdateWidget(ActivityLed oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.count > oldWidget.count &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      _flash.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _flash.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _flash,
+    builder: (context, _) {
+      final glow = _flash.isAnimating
+          ? 1.0 - Curves.easeOutCubic.transform(_flash.value)
+          : 0.0;
+      return Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Color.lerp(muted.withValues(alpha: .35), widget.color, glow),
+          boxShadow: glow > .05
+              ? [
+                  BoxShadow(
+                    color: widget.color.withValues(alpha: glow * .55),
+                    blurRadius: 6 * glow,
+                    spreadRadius: 1.5 * glow,
+                  ),
+                ]
+              : const [],
+        ),
+      );
+    },
+  );
+}
+
+class HoverSplitter extends StatefulWidget {
+  final Axis axis;
+  final GestureDragUpdateCallback onDragUpdate;
+  final bool enabled;
+  const HoverSplitter({
+    super.key,
+    required this.axis,
+    required this.onDragUpdate,
+    this.enabled = true,
+  });
+  @override
+  State<HoverSplitter> createState() => _HoverSplitterState();
+}
+
+class _HoverSplitterState extends State<HoverSplitter> {
+  bool _hovered = false;
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final horizontal = widget.axis == Axis.horizontal;
+    final active = widget.enabled && (_hovered || _dragging);
+    return MouseRegion(
+      cursor: !widget.enabled
+          ? SystemMouseCursors.basic
+          : horizontal
+          ? SystemMouseCursors.resizeUpDown
+          : SystemMouseCursors.resizeLeftRight,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: widget.enabled
+            ? (_) => setState(() => _dragging = true)
+            : null,
+        onPanEnd: widget.enabled
+            ? (_) => setState(() => _dragging = false)
+            : null,
+        onPanCancel: widget.enabled
+            ? () => setState(() => _dragging = false)
+            : null,
+        onPanUpdate: widget.enabled ? widget.onDragUpdate : null,
+        child: SizedBox(
+          width: horizontal ? double.infinity : 12,
+          height: horizontal ? 13 : double.infinity,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              width: horizontal ? (active ? 54 : 32) : (active ? 4 : 3),
+              height: horizontal ? (active ? 4 : 3) : (active ? 54 : 32),
+              decoration: BoxDecoration(
+                color: active
+                    ? accent(context).withValues(alpha: _dragging ? .85 : .55)
+                    : muted.withValues(alpha: .24),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 void toast(BuildContext context, String text) {
@@ -516,11 +914,20 @@ void toast(BuildContext context, String text) {
 
 Widget iconAction(IconData icon, String tooltip, VoidCallback? onPressed) =>
     IconButton(tooltip: tooltip, onPressed: onPressed, icon: Icon(icon));
-Widget check(String label, bool value, ValueChanged<bool> onChanged) => Row(
-  mainAxisSize: MainAxisSize.min,
-  children: [
-    Checkbox(value: value, onChanged: (v) => onChanged(v ?? false)),
-    const SizedBox(width: 5),
-    Text(label, style: const TextStyle(fontSize: 12)),
-  ],
-);
+
+Widget check(String label, bool value, ValueChanged<bool> onChanged) =>
+    MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(!value),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(value: value, onChanged: (v) => onChanged(v ?? false)),
+            const SizedBox(width: 5),
+            Text(label, style: const TextStyle(fontSize: 12)),
+          ],
+        ),
+      ),
+    );

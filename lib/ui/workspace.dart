@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../state/app_model.dart';
+import '../state/session.dart';
 import 'theme.dart';
 import 'shell.dart';
 import 'connection_panel.dart';
@@ -19,10 +22,23 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> {
   double dockHeight = 296;
   bool collapsed = false;
+  bool _draggingDock = false;
+
+  double _resolvedDockHeight(double maxHeight) {
+    if (collapsed) return 54;
+    final upper = math.max(
+      140.0,
+      maxHeight < 600 ? math.min(242.0, maxHeight * .55) : maxHeight * .6,
+    );
+    final lower = math.min(190.0, upper);
+    return dockHeight.clamp(lower, upper);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.model.page != 0) return const SizedBox.shrink();
     final m = widget.model, s = m.current;
+    final instant = MediaQuery.disableAnimationsOf(context);
     return ListenableBuilder(
       listenable: s,
       builder: (context, _) => LayoutBuilder(
@@ -72,12 +88,13 @@ class _WorkspaceState extends State<Workspace> {
                                 separatorBuilder: (_, _) =>
                                     const SizedBox(width: 6),
                                 itemBuilder: (context, i) {
-                                  final tab = m.sessions[i],
-                                      selected = tab.id == s.id;
-                                  return InkWell(
-                                    borderRadius: BorderRadius.circular(11),
-                                    onTap: () => m.selectSession(tab.id),
-                                    onDoubleTap: () async {
+                                  final tab = m.sessions[i];
+                                  return _SessionTab(
+                                    key: ValueKey('tab-${tab.id}'),
+                                    session: tab,
+                                    selected: tab.id == s.id,
+                                    onSelect: () => m.selectSession(tab.id),
+                                    onRename: () async {
                                       final name = await askText(
                                         context,
                                         '重命名会话',
@@ -85,56 +102,12 @@ class _WorkspaceState extends State<Workspace> {
                                       );
                                       if (name != null) {
                                         tab.config.name = name;
+                                        tab.changed();
                                         m.changed();
                                       }
                                     },
-                                    child: AnimatedContainer(
-                                      duration: const Duration(
-                                        milliseconds: 180,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: selected
-                                            ? Theme.of(context)
-                                                  .colorScheme
-                                                  .surface
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(11),
-                                        border: Border.all(
-                                          color: selected
-                                              ? blue.withValues(alpha: .22)
-                                              : Colors.transparent,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          StatusDot(tab.connected),
-                                          const SizedBox(width: 9),
-                                          Text(
-                                            tab.config.name,
-                                            style: TextStyle(
-                                              color: selected ? blue : muted,
-                                              fontWeight: selected
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w400,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          SizedBox(
-                                            width: 24,
-                                            child: iconAction(
-                                              Icons.close_rounded,
-                                              '关闭会话',
-                                              () =>
-                                                  closeSession(context, m, tab),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
+                                    onClose: () =>
+                                        closeSession(context, m, tab),
                                   );
                                 },
                               ),
@@ -212,47 +185,38 @@ class _WorkspaceState extends State<Workspace> {
                             model: m,
                           ),
                         ),
-                        MouseRegion(
-                          cursor: SystemMouseCursors.resizeUpDown,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onVerticalDragUpdate: (d) => setState(() {
+                        HoverSplitter(
+                          axis: Axis.horizontal,
+                          enabled: !collapsed,
+                          onDragUpdate: (d) {
+                            final maxAllowed = math.max(
+                              190.0,
+                              box.maxHeight * .7,
+                            );
+                            setState(() {
+                              _draggingDock = true;
                               dockHeight = (dockHeight - d.delta.dy).clamp(
-                                190,
-                                box.maxHeight * .7,
+                                190.0,
+                                maxAllowed,
                               );
-                            }),
-                            child: SizedBox(
-                              height: 13,
-                              child: Center(
-                                child: Container(
-                                  width: 32,
-                                  height: 3,
-                                  decoration: BoxDecoration(
-                                    color: muted.withValues(alpha: .25),
-                                    borderRadius: BorderRadius.circular(2),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                            });
+                          },
                         ),
-                        SizedBox(
-                          height: collapsed
-                              ? 54
-                              : dockHeight.clamp(
-                                  190,
-                                  box.maxHeight < 600
-                                      ? 242
-                                      : box.maxHeight * .6,
-                                ),
+                        AnimatedContainer(
+                          duration: _draggingDock || instant
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          height: _resolvedDockHeight(box.maxHeight),
                           child: SendPanel(
                             key: ValueKey('send-${s.id}'),
                             model: m,
                             session: s,
                             collapsed: collapsed,
-                            toggleCollapsed: () =>
-                                setState(() => collapsed = !collapsed),
+                            toggleCollapsed: () => setState(() {
+                              _draggingDock = false;
+                              collapsed = !collapsed;
+                            }),
                           ),
                         ),
                       ],
@@ -264,6 +228,112 @@ class _WorkspaceState extends State<Workspace> {
           );
         },
       ),
+    );
+  }
+}
+
+class _SessionTab extends StatefulWidget {
+  final Session session;
+  final bool selected;
+  final VoidCallback onSelect;
+  final VoidCallback onRename;
+  final VoidCallback onClose;
+  const _SessionTab({
+    super.key,
+    required this.session,
+    required this.selected,
+    required this.onSelect,
+    required this.onRename,
+    required this.onClose,
+  });
+  @override
+  State<_SessionTab> createState() => _SessionTabState();
+}
+
+class _SessionTabState extends State<_SessionTab> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final activeAccent = accent(context);
+    return ListenableBuilder(
+      listenable: widget.session,
+      builder: (context, _) {
+        final tab = widget.session;
+        final selected = widget.selected;
+        final dotColor = tab.reconnecting ? amber : successColor(context);
+        return MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          cursor: SystemMouseCursors.click,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(11),
+            onTap: widget.onSelect,
+            onDoubleTap: widget.onRename,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              decoration: BoxDecoration(
+                color: selected
+                    ? theme.colorScheme.surface
+                    : _hovered
+                    ? theme.colorScheme.surface.withValues(alpha: .55)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: selected
+                      ? activeAccent.withValues(alpha: isDark ? .35 : .24)
+                      : _hovered
+                      ? theme.dividerColor
+                      : Colors.transparent,
+                ),
+                boxShadow: selected && !isDark
+                    ? [
+                        BoxShadow(
+                          color: const Color(0xFF152238).withValues(alpha: .04),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : const [],
+              ),
+              child: Row(
+                children: [
+                  StatusDot(
+                    tab.connected || tab.reconnecting,
+                    activeColor: dotColor,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    tab.config.name,
+                    style: TextStyle(
+                      color: selected
+                          ? activeAccent
+                          : _hovered
+                          ? theme.colorScheme.onSurface.withValues(alpha: .85)
+                          : muted,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 24,
+                    child: iconAction(
+                      Icons.close_rounded,
+                      '关闭会话',
+                      widget.onClose,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

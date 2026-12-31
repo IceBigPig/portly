@@ -19,11 +19,21 @@ class WaveformPage extends StatefulWidget {
 class _WaveformPageState extends State<WaveformPage> {
   bool paused = false;
   final frozen = <String, List<WaveSample>>{};
-  DateTime? cursor, pausedEnd;
+  final _cursor = ValueNotifier<DateTime?>(null);
+  DateTime? pausedEnd;
   String? previousSource;
   String _cacheKey = '';
   Map<String, List<WaveSample>> _windowCache = {};
   DateTime _cachedEnd = DateTime.now(), _cachedStart = DateTime.now();
+
+  @override
+  void dispose() {
+    frozen.clear();
+    _windowCache = const {};
+    _cursor.dispose();
+    super.dispose();
+  }
+
   Session get source =>
       widget.model.sessions
           .where((s) => s.id == widget.model.waveSourceId)
@@ -32,13 +42,21 @@ class _WaveformPageState extends State<WaveformPage> {
   void _sourceChanged() {
     paused = false;
     frozen.clear();
-    cursor = null;
+    _windowCache = const {};
+    _cacheKey = '';
+    _cursor.value = null;
     pausedEnd = null;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.model.page != 1) return const SizedBox.shrink();
+    if (widget.model.page != 1) {
+      if (_windowCache.isNotEmpty) {
+        _windowCache = const {};
+        _cacheKey = '';
+      }
+      return const SizedBox.shrink();
+    }
     final m = widget.model;
     if (m.waveSourceId.isNotEmpty &&
         !m.sessions.any((s) => s.id == m.waveSourceId)) {
@@ -175,9 +193,14 @@ class _WaveformPageState extends State<WaveformPage> {
                             paused ? '恢复绘图' : '暂停绘图（仍采集）',
                             () => setState(() {
                               if (!paused) {
+                                pausedEnd = end;
+                                frozen.clear();
                                 for (final c in channels) {
                                   frozen[c.mapping.id] = c.samples.toList();
                                 }
+                              } else {
+                                pausedEnd = null;
+                                frozen.clear();
                               }
                               paused = !paused;
                             }),
@@ -185,7 +208,7 @@ class _WaveformPageState extends State<WaveformPage> {
                           if (paused)
                             const Text(
                               '已暂停',
-                              style: TextStyle(fontSize: 11, color: muted),
+                              style: TextStyle(fontSize: 11, color: amber),
                             ),
                           const SizedBox(width: 8),
                           SizedBox(
@@ -280,7 +303,7 @@ class _WaveformPageState extends State<WaveformPage> {
                                 c.clear();
                               }
                               frozen.clear();
-                              cursor = null;
+                              _cursor.value = null;
                             }),
                           ),
                           const SizedBox(width: 8),
@@ -297,30 +320,33 @@ class _WaveformPageState extends State<WaveformPage> {
                       Expanded(
                         child: LayoutBuilder(
                           builder: (context, bounds) => MouseRegion(
-                            onHover: (e) => setState(() {
+                            cursor: SystemMouseCursors.precise,
+                            onHover: (e) {
                               final x =
                                   ((e.localPosition.dx - 58) /
                                           math.max(1, bounds.maxWidth - 80))
-                                      .clamp(0, 1);
-                              cursor = start.add(
+                                      .clamp(0.0, 1.0);
+                              _cursor.value = start.add(
                                 Duration(
                                   microseconds:
                                       (end.difference(start).inMicroseconds * x)
                                           .round(),
                                 ),
                               );
-                            }),
-                            onExit: (_) => setState(() => cursor = null),
+                            },
+                            onExit: (_) => _cursor.value = null,
                             child: Stack(
                               children: [
                                 Positioned.fill(
-                                  child: CustomPaint(
-                                    painter: WavePainter(
-                                      series: series,
-                                      start: start,
-                                      end: end,
-                                      dark: m.dark,
-                                      cursor: cursor,
+                                  child: RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: WavePainter(
+                                        series: series,
+                                        start: start,
+                                        end: end,
+                                        dark: m.dark,
+                                        cursorListenable: _cursor,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -353,7 +379,10 @@ class _WaveformPageState extends State<WaveformPage> {
                             horizontal: 8,
                             vertical: 7,
                           ),
-                          color: Theme.of(context).scaffoldBackgroundColor,
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).scaffoldBackgroundColor,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                           child: const Row(
                             children: [
                               SizedBox(width: 32),
@@ -407,31 +436,19 @@ class _WaveformPageState extends State<WaveformPage> {
                                 final c = channels[i],
                                     map = c.mapping,
                                     points = window[map.id]!;
-                                final valid = points
-                                    .where((p) => p.value != null)
-                                    .toList();
-                                final values = valid.map((p) => p.value!);
-                                WaveSample? nearest;
-                                if (cursor != null && points.isNotEmpty) {
-                                  var lo = 0, hi = points.length;
-                                  while (lo < hi) {
-                                    final mid = (lo + hi) ~/ 2;
-                                    if (points[mid].time.isBefore(cursor!)) {
-                                      lo = mid + 1;
-                                    } else {
-                                      hi = mid;
+                                double? minVal, maxVal, latestVal;
+                                var validCount = 0;
+                                for (final p in points) {
+                                  final v = p.value;
+                                  if (v != null) {
+                                    validCount++;
+                                    latestVal = v;
+                                    if (minVal == null || v < minVal) {
+                                      minVal = v;
                                     }
-                                  }
-                                  nearest =
-                                      points[lo.clamp(0, points.length - 1)];
-                                  if (lo > 0 &&
-                                      points[lo - 1].time
-                                              .difference(cursor!)
-                                              .abs() <
-                                          nearest.time
-                                              .difference(cursor!)
-                                              .abs()) {
-                                    nearest = points[lo - 1];
+                                    if (maxVal == null || v > maxVal) {
+                                      maxVal = v;
+                                    }
                                   }
                                 }
                                 String number(double? v) =>
@@ -460,6 +477,7 @@ class _WaveformPageState extends State<WaveformPage> {
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontSize: 11,
+                                            fontWeight: FontWeight.w500,
                                             color: Color(map.color),
                                           ),
                                         ),
@@ -467,44 +485,64 @@ class _WaveformPageState extends State<WaveformPage> {
                                     ),
                                     Expanded(
                                       child: Text(
-                                        number(valid.lastOrNull?.value),
+                                        number(latestVal),
                                         style: mono.copyWith(fontSize: 11),
                                       ),
                                     ),
                                     Expanded(
                                       child: Text(
-                                        valid.isEmpty
+                                        validCount == 0
                                             ? '—'
-                                            : '${number(values.reduce(math.min))} / ${number(values.reduce(math.max))}',
+                                            : '${number(minVal)} / ${number(maxVal)}',
                                         overflow: TextOverflow.ellipsis,
                                         style: mono.copyWith(fontSize: 10),
                                       ),
                                     ),
                                     Expanded(
                                       child: Text(
-                                        '${valid.length} / ${points.length - valid.length}',
+                                        '$validCount / ${points.length - validCount}',
                                         style: mono.copyWith(fontSize: 10),
                                       ),
                                     ),
-                                    SizedBox(
-                                      width: 80,
-                                      child: Text(
-                                        nearest?.value == null &&
-                                                nearest != null
-                                            ? '缺口'
-                                            : number(nearest?.value),
-                                        style: mono.copyWith(fontSize: 10),
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 30,
-                                      child: iconAction(
-                                        Icons.link_rounded,
-                                        '查看光标对应报文',
-                                        nearest == null || nearest.logId.isEmpty
-                                            ? null
-                                            : () => _openSample(s, nearest!),
-                                      ),
+                                    ValueListenableBuilder<DateTime?>(
+                                      valueListenable: _cursor,
+                                      builder: (context, cur, _) {
+                                        final nearest = _nearestSample(
+                                          points,
+                                          cur,
+                                        );
+                                        return Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            SizedBox(
+                                              width: 80,
+                                              child: Text(
+                                                nearest?.value == null &&
+                                                        nearest != null
+                                                    ? '缺口'
+                                                    : number(nearest?.value),
+                                                style: mono.copyWith(
+                                                  fontSize: 10,
+                                                ),
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: 30,
+                                              child: iconAction(
+                                                Icons.link_rounded,
+                                                '查看光标对应报文',
+                                                nearest == null ||
+                                                        nearest.logId.isEmpty
+                                                    ? null
+                                                    : () => _openSample(
+                                                        s,
+                                                        nearest,
+                                                      ),
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
                                     ),
                                     PopupMenuButton<String>(
                                       tooltip: '通道设置',
@@ -522,6 +560,8 @@ class _WaveformPageState extends State<WaveformPage> {
                                           }
                                           if (v == 'delete') {
                                             s.waveform.channels.remove(c);
+                                            frozen.remove(map.id);
+                                            _cacheKey = '';
                                           }
                                           m.saveSoon();
                                         });
@@ -805,6 +845,26 @@ class _WaveformPageState extends State<WaveformPage> {
   }
 }
 
+WaveSample? _nearestSample(List<WaveSample> points, DateTime? cursor) {
+  if (cursor == null || points.isEmpty) return null;
+  var lo = 0, hi = points.length;
+  while (lo < hi) {
+    final mid = (lo + hi) ~/ 2;
+    if (points[mid].time.isBefore(cursor)) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  var nearest = points[lo.clamp(0, points.length - 1)];
+  if (lo > 0 &&
+      points[lo - 1].time.difference(cursor).abs() <
+          nearest.time.difference(cursor).abs()) {
+    nearest = points[lo - 1];
+  }
+  return nearest;
+}
+
 class WaveSeries {
   final WaveMapping mapping;
   final List<WaveSample> samples;
@@ -815,14 +875,17 @@ class WavePainter extends CustomPainter {
   final List<WaveSeries> series;
   final DateTime start, end;
   final bool dark;
+  final ValueNotifier<DateTime?>? cursorListenable;
   final DateTime? cursor;
   WavePainter({
     required this.series,
     required this.start,
     required this.end,
     required this.dark,
+    this.cursorListenable,
     this.cursor,
-  });
+  }) : super(repaint: cursorListenable);
+
   @override
   void paint(Canvas canvas, Size size) {
     final bounds = Rect.fromLTRB(
@@ -831,12 +894,17 @@ class WavePainter extends CustomPainter {
       math.max(59, size.width - 22),
       math.max(17, size.height - 28),
     );
-    final values = series
-        .expand((s) => s.samples)
-        .where((p) => p.value != null)
-        .map((p) => p.value!);
-    var min = values.isEmpty ? 0.0 : values.reduce(math.min),
-        max = values.isEmpty ? 1.0 : values.reduce(math.max);
+    double? minVal, maxVal;
+    for (final s in series) {
+      for (final p in s.samples) {
+        final v = p.value;
+        if (v != null) {
+          if (minVal == null || v < minVal) minVal = v;
+          if (maxVal == null || v > maxVal) maxVal = v;
+        }
+      }
+    }
+    var min = minVal ?? 0.0, max = maxVal ?? 1.0;
     if (max == min) {
       min -= 1;
       max += 1;
@@ -844,6 +912,8 @@ class WavePainter extends CustomPainter {
     final padding = (max - min) * .08;
     min -= padding;
     max += padding;
+    final range = max - min;
+
     void label(String text, Offset position, {bool right = false}) {
       final painter = TextPainter(
         text: TextSpan(
@@ -862,7 +932,7 @@ class WavePainter extends CustomPainter {
       final y = bounds.top + bounds.height * i / 4;
       canvas.drawLine(Offset(bounds.left, y), Offset(bounds.right, y), grid);
       label(
-        (max - (max - min) * i / 4).toStringAsPrecision(4),
+        (max - range * i / 4).toStringAsPrecision(4),
         Offset(50, y - 5),
         right: true,
       );
@@ -871,6 +941,8 @@ class WavePainter extends CustomPainter {
     double x(DateTime t) =>
         bounds.left +
         t.difference(start).inMicroseconds / duration * bounds.width;
+    double yOf(double v) => bounds.bottom - (v - min) / range * bounds.height;
+
     for (var i = 0; i <= 4; i++) {
       final at = start.add(Duration(microseconds: (duration * i / 4).round()));
       final xx = bounds.left + bounds.width * i / 4;
@@ -880,31 +952,81 @@ class WavePainter extends CustomPainter {
         Offset(xx - 22, bounds.bottom + 10),
       );
     }
+
     canvas.save();
-    canvas.clipRect(bounds.inflate(1));
+    canvas.clipRect(bounds.inflate(2));
+    final orderBuf = List<int>.filled(4, 0);
     for (final s in series) {
+      final color = Color(s.mapping.color);
+      final dotPaint = Paint()..color = color;
+      final strokePaint = Paint()
+        ..color = color
+        ..strokeWidth = 1.8
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      final fillPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: dark ? .14 : .09),
+            color.withValues(alpha: 0),
+          ],
+        ).createShader(bounds);
+
       final path = Path();
-      bool pen = false;
+      final fillPath = Path();
+      var pen = false;
+      var segStartX = 0.0;
+      var segLastX = 0.0;
       final buckets = <int, List<int>>{};
+
+      void closeFillSegment() {
+        if (pen && segLastX > segStartX) {
+          fillPath
+            ..lineTo(segLastX, bounds.bottom)
+            ..lineTo(segStartX, bounds.bottom)
+            ..close();
+        }
+      }
+
       void flush() {
         for (final bucket in buckets.values) {
-          final indices = bucket.toSet().toList()..sort();
-          for (final index in indices) {
-            final p = s.samples[index];
-            final xx = x(p.time),
-                y =
-                    bounds.bottom -
-                    (p.value! - min) / (max - min) * bounds.height;
+          // Up to 4 indices: first, min, max, last. Deduplicate & sort inline.
+          var count = 0;
+          for (var k = 0; k < 4; k++) {
+            final idx = bucket[k];
+            var exists = false;
+            for (var j = 0; j < count; j++) {
+              if (orderBuf[j] == idx) {
+                exists = true;
+                break;
+              }
+            }
+            if (!exists) {
+              var pos = count++;
+              while (pos > 0 && orderBuf[pos - 1] > idx) {
+                orderBuf[pos] = orderBuf[pos - 1];
+                pos--;
+              }
+              orderBuf[pos] = idx;
+            }
+          }
+          for (var k = 0; k < count; k++) {
+            final p = s.samples[orderBuf[k]];
+            final xx = x(p.time), yy = yOf(p.value!);
             if (!pen) {
-              path.moveTo(xx, y);
+              path.moveTo(xx, yy);
+              fillPath.moveTo(xx, yy);
+              segStartX = xx;
+              segLastX = xx;
               pen = true;
-              canvas.drawCircle(
-                Offset(xx, y),
-                2,
-                Paint()..color = Color(s.mapping.color),
-              );
+              canvas.drawCircle(Offset(xx, yy), 2.2, dotPaint);
             } else {
-              path.lineTo(xx, y);
+              path.lineTo(xx, yy);
+              fillPath.lineTo(xx, yy);
+              segLastX = xx;
             }
           }
         }
@@ -915,6 +1037,7 @@ class WavePainter extends CustomPainter {
         final p = s.samples[i];
         if (p.value == null) {
           flush();
+          closeFillSegment();
           pen = false;
           continue;
         }
@@ -929,25 +1052,135 @@ class WavePainter extends CustomPainter {
         }
       }
       flush();
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = Color(s.mapping.color)
-          ..strokeWidth = 1.8
-          ..style = PaintingStyle.stroke
-          ..strokeJoin = StrokeJoin.round,
-      );
+      closeFillSegment();
+      canvas.drawPath(fillPath, fillPaint);
+      canvas.drawPath(path, strokePaint);
     }
-    if (cursor != null) {
+
+    final activeCursor = cursorListenable?.value ?? cursor;
+    if (activeCursor != null) {
+      final cx = x(activeCursor);
       canvas.drawLine(
-        Offset(x(cursor!), bounds.top),
-        Offset(x(cursor!), bounds.bottom),
-        Paint()..color = muted.withValues(alpha: .6),
+        Offset(cx, bounds.top),
+        Offset(cx, bounds.bottom),
+        Paint()
+          ..color = (dark ? Colors.white : ink).withValues(alpha: .32)
+          ..strokeWidth = 1,
       );
+      final readouts = <(String, Color, String)>[];
+      for (final s in series) {
+        final nearest = _nearestSample(s.samples, activeCursor);
+        if (nearest == null) continue;
+        final color = Color(s.mapping.color);
+        if (nearest.value != null) {
+          final sx = x(nearest.time), sy = yOf(nearest.value!);
+          canvas.drawCircle(
+            Offset(sx, sy),
+            5.5,
+            Paint()..color = color.withValues(alpha: .22),
+          );
+          canvas.drawCircle(
+            Offset(sx, sy),
+            3.2,
+            Paint()..color = dark ? const Color(0xFF1A2232) : Colors.white,
+          );
+          canvas.drawCircle(Offset(sx, sy), 2.2, Paint()..color = color);
+          readouts.add((
+            s.mapping.name,
+            color,
+            '${nearest.value!.toStringAsPrecision(5)}${s.mapping.unit.isEmpty ? '' : ' ${s.mapping.unit}'}',
+          ));
+        }
+      }
+      if (readouts.isNotEmpty && bounds.width > 180) {
+        final timeLabel =
+            '${activeCursor.hour.toString().padLeft(2, '0')}:${activeCursor.minute.toString().padLeft(2, '0')}:${activeCursor.second.toString().padLeft(2, '0')}.${activeCursor.millisecond.toString().padLeft(3, '0')}';
+        final lines = <TextPainter>[
+          TextPainter(
+            text: TextSpan(
+              text: timeLabel,
+              style: mono.copyWith(
+                fontSize: 9,
+                color: dark ? Colors.white70 : muted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout(),
+          for (final item in readouts.take(4))
+            TextPainter(
+              text: TextSpan(
+                children: [
+                  TextSpan(
+                    text: '● ',
+                    style: TextStyle(fontSize: 9, color: item.$2),
+                  ),
+                  TextSpan(
+                    text: '${item.$1}: ${item.$3}',
+                    style: mono.copyWith(
+                      fontSize: 9.5,
+                      color: dark ? Colors.white : ink,
+                    ),
+                  ),
+                ],
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout(),
+        ];
+        final boxW = lines.fold<double>(0, (w, p) => math.max(w, p.width)) + 16;
+        final boxH = lines.length * 14.0 + 12;
+        final left = cx + 10 + boxW <= bounds.right
+            ? cx + 10
+            : math.max(bounds.left + 4, cx - 10 - boxW);
+        final rect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, bounds.top + 6, boxW, boxH),
+          const Radius.circular(8),
+        );
+        canvas.drawRRect(
+          rect,
+          Paint()
+            ..color = (dark ? const Color(0xFF1F2A3C) : Colors.white)
+                .withValues(alpha: .92),
+        );
+        canvas.drawRRect(
+          rect,
+          Paint()
+            ..color = muted.withValues(alpha: dark ? .28 : .22)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+        var ty = bounds.top + 12;
+        for (final painter in lines) {
+          painter.paint(canvas, Offset(left + 8, ty));
+          ty += 14;
+        }
+      }
     }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant WavePainter oldDelegate) => true;
+  bool shouldRepaint(covariant WavePainter oldDelegate) {
+    if (dark != oldDelegate.dark ||
+        start != oldDelegate.start ||
+        end != oldDelegate.end ||
+        cursor != oldDelegate.cursor ||
+        series.length != oldDelegate.series.length) {
+      return true;
+    }
+    for (var i = 0; i < series.length; i++) {
+      final a = series[i], b = oldDelegate.series[i];
+      if (a.mapping.id != b.mapping.id ||
+          a.mapping.color != b.mapping.color ||
+          a.samples.length != b.samples.length) {
+        return true;
+      }
+      if (a.samples.isNotEmpty &&
+          (a.samples.last.time != b.samples.last.time ||
+              a.samples.last.value != b.samples.last.value)) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../state/app_model.dart';
@@ -27,13 +28,19 @@ class _AppShellState extends State<AppShell>
     with WindowListener, SingleTickerProviderStateMixin {
   late final AnimationController _pageMotion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 200),
+    duration: const Duration(milliseconds: 220),
   )..value = 1;
+  late final CurvedAnimation _pageCurve = CurvedAnimation(
+    parent: _pageMotion,
+    curve: Curves.easeOutCubic,
+  );
   late int _lastPage;
+  double _slideDirection = 1;
   late final AppLifecycleListener _exitListener;
   bool _closeRequested = false, _busyClosing = false;
   void _modelChanged() {
     if (_lastPage != model.page) {
+      _slideDirection = model.page > _lastPage ? 1 : -1;
       _lastPage = model.page;
       if (MediaQuery.disableAnimationsOf(context)) {
         _pageMotion.value = 1;
@@ -41,6 +48,12 @@ class _AppShellState extends State<AppShell>
         _pageMotion.forward(from: 0);
       }
     }
+  }
+
+  void _switchPage(int index) {
+    if (model.page == index) return;
+    model.page = index;
+    model.changed();
   }
 
   AppModel get model => widget.model;
@@ -74,6 +87,7 @@ class _AppShellState extends State<AppShell>
   void dispose() {
     model.removeListener(_modelChanged);
     _exitListener.dispose();
+    _pageCurve.dispose();
     _pageMotion.dispose();
     if (!kIsWeb &&
         [
@@ -171,132 +185,161 @@ class _AppShellState extends State<AppShell>
   @override
   Widget build(BuildContext context) => AbsorbPointer(
     absorbing: _busyClosing,
-    child: ExcludeFocus(excluding: _busyClosing, child: _buildShell(context)),
+    child: ExcludeFocus(
+      excluding: _busyClosing,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.digit1, meta: true): () =>
+              _switchPage(0),
+          const SingleActivator(LogicalKeyboardKey.digit2, meta: true): () =>
+              _switchPage(1),
+          const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () =>
+              _switchPage(2),
+          const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
+              _switchPage(0),
+          const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
+              _switchPage(1),
+          const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
+              _switchPage(2),
+        },
+        child: Focus(autofocus: true, child: _buildShell(context)),
+      ),
+    ),
   );
 
-  Widget _buildShell(BuildContext context) => Scaffold(
-    body: Column(
-      children: [
-        Container(
-          height: 64,
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            border: Border(
-              bottom: BorderSide(color: Theme.of(context).dividerColor),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 37,
-                height: 37,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF5484FF), blue],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: blue.withValues(alpha: .18),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.memory_rounded,
-                  color: Colors.white,
-                  size: 23,
-                ),
+  Widget _buildShell(BuildContext context) {
+    final instant = MediaQuery.disableAnimationsOf(context);
+    return Scaffold(
+      body: Column(
+        children: [
+          Container(
+            height: 64,
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              border: Border(
+                bottom: BorderSide(color: Theme.of(context).dividerColor),
               ),
-              const SizedBox(width: 12),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Text(
-                        'Portly',
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -.7,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '串口调试助手',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurface
-                              .withValues(alpha: .65),
-                        ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 37,
+                  height: 37,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF5484FF), blue],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: blue.withValues(alpha: .22),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
                       ),
                     ],
                   ),
-                ],
-              ),
-              const Spacer(),
-              Segment(
-                labels: const ['调试台', '波形', '工具箱'],
-                value: model.page,
-                onChanged: (i) {
-                  model.page = i;
-                  model.changed();
-                },
-              ),
-              const Spacer(),
-              const SizedBox(width: 10),
-              iconAction(
-                model.dark
-                    ? Icons.light_mode_outlined
-                    : Icons.dark_mode_outlined,
-                '切换明暗主题',
-                () {
-                  model.dark = !model.dark;
-                  model.changed();
-                },
-              ),
-              const SizedBox(width: 4),
-              iconAction(
-                Icons.tune_rounded,
-                '应用设置',
-                () => settings(context, model),
-              ),
-            ],
-          ),
-        ),
-        if (model.persistenceError.isNotEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(8),
-            color: Colors.red.withValues(alpha: .1),
-            child: Text(
-              model.persistenceError,
-              style: const TextStyle(color: Colors.red, fontSize: 12),
-            ),
-          ),
-        Expanded(
-          child: FadeTransition(
-            opacity: CurvedAnimation(
-              parent: _pageMotion,
-              curve: Curves.easeOutCubic,
-            ),
-            child: SlideTransition(
-              position:
-                  Tween<Offset>(
-                    begin: const Offset(0, .012),
-                    end: Offset.zero,
-                  ).animate(
-                    CurvedAnimation(
-                      parent: _pageMotion,
-                      curve: Curves.easeOutCubic,
+                  child: const Icon(
+                    Icons.memory_rounded,
+                    color: Colors.white,
+                    size: 23,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          'Portly',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -.7,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          '串口调试助手',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.onSurface
+                                .withValues(alpha: .65),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Segment(
+                  labels: const ['调试台', '波形', '工具箱'],
+                  value: model.page,
+                  onChanged: _switchPage,
+                ),
+                const Spacer(),
+                const SizedBox(width: 10),
+                IconButton(
+                  tooltip: '切换明暗主题',
+                  onPressed: () {
+                    model.dark = !model.dark;
+                    model.changed();
+                  },
+                  icon: AnimatedSwitcher(
+                    duration: instant
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    transitionBuilder: (child, anim) => RotationTransition(
+                      turns: Tween<double>(begin: .85, end: 1).animate(anim),
+                      child: ScaleTransition(
+                        scale: Tween<double>(begin: .75, end: 1).animate(anim),
+                        child: FadeTransition(opacity: anim, child: child),
+                      ),
+                    ),
+                    child: Icon(
+                      model.dark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                      key: ValueKey(model.dark),
                     ),
                   ),
+                ),
+                const SizedBox(width: 4),
+                iconAction(
+                  Icons.tune_rounded,
+                  '应用设置',
+                  () => settings(context, model),
+                ),
+              ],
+            ),
+          ),
+          if (model.persistenceError.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              color: dangerColor(context).withValues(alpha: .1),
+              child: Text(
+                model.persistenceError,
+                style: TextStyle(color: dangerColor(context), fontSize: 12),
+              ),
+            ),
+          Expanded(
+            child: AnimatedBuilder(
+              animation: _pageCurve,
+              builder: (context, child) {
+                final t = _pageCurve.value;
+                return Opacity(
+                  opacity: t.clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset((1 - t) * 14 * _slideDirection, 0),
+                    child: child,
+                  ),
+                );
+              },
               child: IndexedStack(
                 index: model.page,
                 children: [
@@ -307,78 +350,109 @@ class _AppShellState extends State<AppShell>
               ),
             ),
           ),
-        ),
-        ListenableBuilder(
-          listenable: model.current,
-          builder: (context, _) {
-            final s = model.current;
-            return Container(
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                border: Border(
-                  top: BorderSide(color: Theme.of(context).dividerColor),
-                ),
-              ),
-              child: Row(
-                children: [
-                  StatusDot(s.connected),
-                  const SizedBox(width: 8),
-                  Text(s.state, style: const TextStyle(fontSize: 10)),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text(
-                      s.config.summary,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 10, color: muted),
-                    ),
+          ListenableBuilder(
+            listenable: model.current,
+            builder: (context, _) {
+              final s = model.current;
+              final activeColor = s.reconnecting
+                  ? amber
+                  : successColor(context);
+              return Container(
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  border: Border(
+                    top: BorderSide(color: Theme.of(context).dividerColor),
                   ),
-                  if (s.running) ...[
-                    const Icon(Icons.sync_rounded, color: blue, size: 13),
-                    const SizedBox(width: 5),
+                ),
+                child: Row(
+                  children: [
+                    StatusDot(
+                      s.connected || s.reconnecting,
+                      activeColor: activeColor,
+                    ),
+                    const SizedBox(width: 6),
                     Text(
-                      s.task,
-                      style: const TextStyle(fontSize: 10, color: blue),
+                      s.state,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: s.connected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: s.connected
+                            ? successColor(context)
+                            : s.reconnecting
+                            ? amber
+                            : null,
+                      ),
                     ),
                     const SizedBox(width: 16),
-                    TextButton(onPressed: s.stop, child: const Text('停止')),
-                  ],
-                  if (s.recorder.active) ...[
-                    const Icon(
-                      Icons.fiber_manual_record,
-                      size: 8,
-                      color: green,
+                    Expanded(
+                      child: Text(
+                        s.config.summary,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10, color: muted),
+                      ),
                     ),
-                    const SizedBox(width: 5),
+                    if (s.running) ...[
+                      Icon(
+                        Icons.sync_rounded,
+                        color: accent(context),
+                        size: 13,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        s.task,
+                        style: TextStyle(fontSize: 10, color: accent(context)),
+                      ),
+                      const SizedBox(width: 10),
+                      TextButton(onPressed: s.stop, child: const Text('停止')),
+                      const SizedBox(width: 8),
+                    ],
+                    if (s.recorder.active) ...[
+                      Icon(
+                        Icons.fiber_manual_record,
+                        size: 8,
+                        color: successColor(context),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '记录中',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: successColor(context),
+                        ),
+                      ),
+                      const SizedBox(width: 15),
+                    ],
+                    ActivityLed(count: s.rx, color: successColor(context)),
+                    const SizedBox(width: 6),
+                    Text(
+                      '↓ RX  ${formatBytes(s.rx)}',
+                      style: mono.copyWith(fontSize: 10, color: muted),
+                    ),
+                    const SizedBox(width: 18),
+                    ActivityLed(count: s.tx, color: accent(context)),
+                    const SizedBox(width: 6),
+                    Text(
+                      '↑ TX  ${formatBytes(s.tx)}',
+                      style: mono.copyWith(fontSize: 10, color: muted),
+                    ),
+                    const SizedBox(width: 20),
                     const Text(
-                      '记录中',
-                      style: TextStyle(fontSize: 10, color: green),
+                      'v0.5.2',
+                      style: TextStyle(color: muted, fontSize: 10),
                     ),
-                    const SizedBox(width: 15),
                   ],
-                  Text(
-                    '↓ RX  ${formatBytes(s.rx)}',
-                    style: const TextStyle(fontSize: 10, color: muted),
-                  ),
-                  const SizedBox(width: 20),
-                  Text(
-                    '↑ TX  ${formatBytes(s.tx)}',
-                    style: const TextStyle(fontSize: 10, color: muted),
-                  ),
-                  const SizedBox(width: 20),
-                  const Text(
-                    'v0.5.1',
-                    style: TextStyle(color: muted, fontSize: 10),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
-    ),
-  );
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 String formatBytes(int n) => n < 1024
@@ -445,7 +519,8 @@ Future<String?> askText(
       ],
     ),
   );
-  controller.dispose();
+  // Defer disposal until the dialog's exit transition has finished.
+  Future<void>.delayed(const Duration(milliseconds: 300), controller.dispose);
   return result;
 }
 
@@ -525,7 +600,7 @@ Future<void> settings(BuildContext context, AppModel model) => showDialog(
             ),
             const SizedBox(height: 20),
             const Text(
-              'Portly 0.5.1',
+              'Portly 0.5.2',
               style: TextStyle(fontSize: 11, color: muted, height: 1.8),
             ),
           ],
